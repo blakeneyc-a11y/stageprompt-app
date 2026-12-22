@@ -240,10 +240,13 @@ function Feedback({ r, build }: { r: Result; s: Session; build: boolean }) {
 function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Map<string, LineProgress>; onBack: () => void }) {
   const { start, wait, sheet } = useStart(b.play.id)
   const last = new Map(v.results.map(r => [r.line.id, r]))
-  const all = [...last.values()]
+  // Missed cues come round until they're right, so the last go would always score well. The first go is the one that counts.
+  const firsts = b.mode === 'cues', first = new Map([...v.results].reverse().map(r => [r.line.id, r]))
+  const all = [...last.keys()].map(id => (firsts ? first : last).get(id)!)
   const words = all.reduce((n, r) => n + r.grade.words.length, 0)
   const score = words ? Math.floor(all.reduce((n, r) => n + r.grade.score * r.grade.words.length, 0) / words) : 0
   const missed = all.filter(r => r.grade.score < 95 || r.prompted), prompts = all.filter(r => r.prompted).length
+  const allFine = [...last.values()].every(r => r.grade.score >= 95 && !r.prompted)
   const home = (l: LineItem) => b.play.scenes.find(s => s.items.some(i => i.id === l.id)) ?? b.scene
   const me = myParts(b.play)[0]
   const n = b.play.scenes.findIndex(s => s.id === b.scene.id)
@@ -263,7 +266,8 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
         {me && <div className="face"><Mouth lips={lipsFor(me)} colour={me.colour} open={.15 + score / 118} /></div>}
         <p className="big">{score}%</p>
         <h1>{score >= 100 && !prompts ? 'Word perfect.' : missed.length ? `${plural(missed.length, 'line')} to tidy up` : 'Nearly word perfect. Nothing to go over.'}</h1>
-        <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}.{b.title === b.scene.title && ` ${b.title}.`}</p></div>
+        <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}.{b.title === b.scene.title && ` ${b.title}.`}</p>
+        {firsts && missed.length > 0 && <p>That’s your first go at each cue.{allFine && ' You had them all by the end.'}</p>}</div>
       <div className="row">
         {missed.length > 0 && <StartDrill play={b.play} lines={missed.map(r => ({ scene: home(r.line), line: r.line }))} title="Lines to tidy up" kind="main">Go over those now</StartDrill>}
         <Btn icon="again" kind={missed.length ? 'plain' : 'main'} disabled={wait} onClick={() => void start(againConfig, !b.listener)}>Run it again</Btn>
@@ -273,7 +277,7 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
       <ul className="marks">
         {all.map(r => (
           <li key={r.line.id} className={r.grade.score >= 95 && !r.prompted ? 'fine' : ''}>
-            <div className="n"><b>{r.grade.score}%</b>{r.prompted && <small>prompted</small>}{status(progress.get(r.line.id)) === 'solid' && <small>solid</small>}</div>
+            <div className="n"><b>{r.grade.score}%</b>{r.prompted && <small>prompted</small>}{r !== last.get(r.line.id) && <small>then {last.get(r.line.id)!.grade.score}%</small>}{status(progress.get(r.line.id)) === 'solid' && <small>solid</small>}</div>
             <p><Marked grade={r.grade} /></p>
           </li>
         ))}

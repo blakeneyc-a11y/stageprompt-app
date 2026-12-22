@@ -59,6 +59,26 @@ describe('first visit to finished scene', () => {
     await press('Leave the scene')
     await see('1 line to go over')
   })
+  it('scores the first go at a cue, not the one after a reminder', async () => {
+    await addPlay()
+    await press(/Scene Two/i)
+    await press(/^Cues only/)
+    await press('Start the cues')
+    await until(() => document.querySelector('.typing input'))
+    await say('no idea')
+    // Then the other line, right first time, and the missed one again.
+    const HAT = 'That will be my good hat and I am not going in after it, because the last time I went into that water for something I owned I came out with a cold that lasted until the spring and the hat was never the same shape again, nor was I if you ask my sister.'
+    await press('Next')
+    await until(() => document.querySelector('.typing input'))
+    await say('I intend to')
+    await until(() => document.querySelector('.where')!.textContent!.includes('3 of 3') && document.querySelector('.typing input'))
+    await say(HAT)
+    await see('1 line to tidy up')
+    await see('That’s your first go at each cue. You had them all by the end.')
+    await see('then 100%')
+    expect(page()).not.toContain('Word perfect')
+    expect(maybe('Go over those now')).toBeTruthy()
+  })
   it('gives the line when asked, then all of it, and says so in the results', async () => {
     await addPlay()
     await press(/Scene One/i)
