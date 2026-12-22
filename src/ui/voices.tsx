@@ -122,7 +122,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
           <li key={r.id} style={{ '--gel': r.colour } as CSSProperties}>
             <div className="tile">{r.lips ? <Mouth lips={r.lips} colour={r.n} talk={state?.id === r.id && state.at === 'speaking'} /> : <Icon name="book" size={34} />}</div>
             <div>
-              <h3>{r.name}{r.id && play.me?.includes(r.id) ? <span className="you">you</span> : null}</h3>
+              <h3>{r.name} {r.id && play.me?.includes(r.id) ? <span className="you">you</span> : null}</h3>
               {r.about && <p>{r.about}</p>}
               <p className="muted small">Sounds {briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
