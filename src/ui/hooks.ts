@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { LineProgress, Play } from '../core/types'
 import { getPlay, getProgress, savePlay, audioKeys, getAudio, putAudio } from '../store/db'
 import { getKeys, getSettings, subscribe } from '../store/settings'
-import { createClient } from '../voice/elevenlabs'
-import { createLineAudio } from '../voice/lineaudio'
+import { createClient, VoiceError } from '../voice/elevenlabs'
+import { createLineAudio, type LineAudio } from '../voice/lineaudio'
 
 export const useSettings = () => useSyncExternalStore(subscribe, getSettings)
 export const useKeys = () => useSyncExternalStore(subscribe, getKeys)
@@ -19,24 +19,49 @@ export function voiceKit() {
   }
   return shared
 }
+/** Without a key, lines saved here earlier (or brought over from another device) still play in their own voices. */
+const savedAudio: Pick<LineAudio, 'ensure' | 'prefetch' | 'saved'> = {
+  saved: p => getAudio(p.key),
+  prefetch: async () => {},
+  async ensure(p) {
+    const have = await getAudio(p.key).catch(() => undefined)
+    if (have) return have
+    throw new VoiceError('bad-key', 'Not every line is saved on this device, and making new ones needs your ElevenLabs key.')
+  },
+}
+export const lineAudio = () => voiceKit()?.audio ?? savedAudio
+
+/** Pages showing a play, so a change made by one (or by casting in the background) reaches the others. */
+const open = new Set<(p: Play) => void>()
+/** One change at a time: two that overlapped would each save over the other. */
+let saving: Promise<unknown> = Promise.resolve()
 
 export type Loaded = { play: Play; progress: Map<string, LineProgress> }
 export function usePlay(id: string) {
   const [data, setData] = useState<Loaded | null | undefined>()
   const load = useCallback(async () => {
-    const play = await getPlay(id)
-    setData(play ? { play, progress: await getProgress(id) } : null)
+    // The play last, so a change saved while this was loading isn't missed.
+    const progress = await getProgress(id), play = await getPlay(id)
+    setData(play ? { play, progress } : null)
   }, [id])
   useEffect(() => { load().catch(() => setData(null)) }, [load])
-  const update = useCallback(async (change: (p: Play) => Play) => {
-    // Read again first: a background job (casting) may have saved since this page loaded.
-    const fresh = await getPlay(id)
-    if (!fresh) return
-    const next = { ...change(fresh), updatedAt: Date.now() }
-    await savePlay(next)
-    setData(d => (d ? { ...d, play: next } : d))
+  useEffect(() => {
+    const f = (play: Play) => { if (play.id === id) setData(d => (d ? { ...d, play } : d)) }
+    open.add(f)
+    return () => { open.delete(f) }
   }, [id])
-  return { data, update, reload: load }
+  const update = useCallback((change: (p: Play) => Play) => {
+    const job = saving.catch(() => {}).then(async () => {
+      const fresh = await getPlay(id)
+      if (!fresh) return
+      const next = { ...change(fresh), updatedAt: Date.now() }
+      await savePlay(next)
+      for (const f of [...open]) f(next)
+    })
+    saving = job
+    return job
+  }, [id])
+  return { data, update }
 }
 
 export type Route = { page: 'home' } | { page: 'add' } | { page: 'settings' } | { page: 'play'; id: string; tab: string } | { page: 'scene'; id: string; scene: string } | { page: 'stage'; id: string }
@@ -50,6 +75,11 @@ export function readRoute(hash: string): Route {
   return { page: 'home' }
 }
 export const go = (path: string, replace = false) => { if (replace) location.replace(`#/${path}`); else location.hash = `/${path}` }
+/** Back to wherever they came from, or home when this page was the first one opened. */
+let moved = false
+if (typeof addEventListener !== 'undefined') addEventListener('hashchange', () => { moved = true })
+export const goBack = () => { if (moved) history.back(); else go('') }
+
 export function useRoute(): Route {
   const hash = useSyncExternalStore(f => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, () => location.hash)
   return useMemo(() => readRoute(hash), [hash])
@@ -60,4 +90,17 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 export function ago(t: number): string {
   const d = (Date.now() - t) / 60000
   return d < 2 ? 'just now' : d < 60 ? `${Math.round(d)} minutes ago` : d < 36 * 60 ? plural(Math.round(d / 60), 'hour') + ' ago' : plural(Math.round(d / 1440), 'day') + ' ago'
+}
+
+/** Keeps the screen on, so a phone doesn't lock in the middle of something. */
+export function useWakeLock(on: boolean) {
+  useEffect(() => {
+    if (!on || !('wakeLock' in navigator)) return
+    let lock: WakeLockSentinel | undefined, gone = false
+    const get = () => navigator.wakeLock.request('screen').then(l => { if (gone) void l.release(); else lock = l }, () => {})
+    void get()
+    const again = () => { if (!document.hidden) void get() }
+    document.addEventListener('visibilitychange', again)
+    return () => { gone = true; document.removeEventListener('visibilitychange', again); void lock?.release() }
+  }, [on])
 }

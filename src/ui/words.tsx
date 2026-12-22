@@ -12,7 +12,7 @@ export function ItemText({ item }: { item: Item }) {
 export function MyWords({ text, help, level, seed }: { text: string; help: Help; level?: number; seed: string }) {
   if (level !== undefined) {
     if (level >= 1) return <Blank />
-    return <>{fade(text, level, seed).map((p, i) => (p.hidden ? <span key={i} className="gone" aria-label="hidden word">{p.t}</span> : p.t))}</>
+    return <>{fade(text, level, seed).map((p, i) => (p.hidden ? <span key={i} className="gone" role="img" aria-label="hidden word">{p.t}</span> : p.t))}</>
   }
   if (help === 'full') return <>{text}</>
   if (help === 'initials') return <span className="initials">{initials(text)}</span>

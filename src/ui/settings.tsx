@@ -4,7 +4,7 @@ import { audioUsage, clearAudio } from '../store/db'
 import { getSettings, setKeys, setSettings } from '../store/settings'
 import type { KeyCheck } from '../voice/elevenlabs'
 import { createListener, pickEngine, type Listener } from '../voice/listen'
-import { plural, useKeys, useSettings, voiceKit } from './hooks'
+import { goBack, plural, useKeys, useSettings, voiceKit } from './hooks'
 import { Btn, IconBtn, Note, Segmented, Toggle } from './kit'
 import { player } from './theatre'
 
@@ -13,7 +13,7 @@ export function SettingsPage() {
   const put = (c: Partial<Settings>) => setSettings(c)
   return (
     <div className="page narrow settings">
-      <header className="top"><IconBtn icon="back" label="Back" onClick={() => (history.length > 1 ? history.back() : (location.hash = ''))} /><h1>Settings</h1></header>
+      <header className="top"><IconBtn icon="back" label="Back" onClick={goBack} /><h1>Settings</h1></header>
 
       <section>
         <h2>ElevenLabs, for the voices</h2>
@@ -64,12 +64,13 @@ function KeyBox({ name, value, onSave }: { name: string; value: string; onSave: 
   const [edit, setEdit] = useState(!value)
   const [kept, setKept] = useState(true)
   useEffect(() => { setEdit(!value) }, [value])
-  if (!edit) return <div className="keyrow"><span>{name} saved, ending <b>{value.slice(-4)}</b></span><Btn onClick={() => setEdit(true)}>Change</Btn><Btn onClick={() => onSave('')}>Remove</Btn></div>
+  const warning = !kept && <Note kind="warn">This browser won’t keep the key after you close the page.</Note>
+  if (!edit) return <div className="keyrow"><span>{name} saved, ending <b>{value.slice(-4)}</b></span><Btn aria-label={`Change ${name}`} onClick={() => setEdit(true)}>Change</Btn><Btn aria-label={`Remove ${name}`} onClick={() => { setKept(true); onSave('') }}>Remove</Btn>{warning}</div>
   return (
     <form className="keyrow" onSubmit={e => { e.preventDefault(); if (draft.trim()) { setKept(onSave(draft)); setDraft(''); setEdit(false) } }}>
       <input type="password" autoComplete="off" aria-label={name} placeholder={`Paste your ${name}`} value={draft} onChange={e => setDraft(e.target.value)} />
       <Btn kind="main" type="submit" disabled={!draft.trim()}>Save</Btn>
-      {!kept && <Note kind="warn">This browser won’t keep the key after you close the page.</Note>}
+      {value && <Btn onClick={() => { setDraft(''); setEdit(false) }}>Keep the old one</Btn>}
     </form>
   )
 }
@@ -83,7 +84,7 @@ function Account({ k }: { k: string }) {
 }
 
 function MicTest() {
-  const [state, setState] = useState<'idle' | 'on' | 'wait'>('idle')
+  const [state, setState] = useState<'idle' | 'ask' | 'on' | 'wait'>('idle')
   const [said, setSaid] = useState('')
   const lamp = useRef<HTMLSpanElement>(null), ear = useRef<Listener | undefined>(undefined)
   useEffect(() => () => ear.current?.close(), [])
@@ -93,6 +94,7 @@ function MicTest() {
     const kit = voiceKit(), engine = pickEngine(getSettings(), !!kit)
     if (engine === 'type') return setSaid('This browser can’t listen, so you’ll type your lines.')
     const l = ear.current = createListener({ engine, client: kit?.client, patience: 1000 })
+    setState('ask')
     try {
       await l.warmUp()
       setState('on')
@@ -102,7 +104,7 @@ function MicTest() {
     l.close()
     setState('idle')
   }
-  return <div className="mictest"><Btn icon="mic" disabled={state !== 'idle'} onClick={() => void test()}>{state === 'on' ? 'Say something…' : state === 'wait' ? 'Checking…' : 'Test the microphone'}</Btn>{state === 'on' && <span ref={lamp} className="lamp go"><i />Go</span>}{said && <p>{said}</p>}</div>
+  return <div className="mictest"><Btn icon="mic" disabled={state !== 'idle'} onClick={() => void test()}>{state === 'ask' ? 'Waiting for the microphone…' : state === 'on' ? 'Say something…' : state === 'wait' ? 'Checking…' : 'Test the microphone'}</Btn>{state === 'on' && <span ref={lamp} className="lamp go"><i />Go</span>}{said && <p role="status">{said}</p>}</div>
 }
 
 function Storage() {
@@ -112,7 +114,7 @@ function Storage() {
   useEffect(() => { void load() }, [])
   if (!u?.count) return null
   return (
-    <section><h2>Saved voices</h2><p>{plural(u.count, 'line')} recorded, {(u.bytes / 1e6).toFixed(0)} MB on this device.</p>
+    <section><h2>Saved voices</h2><p>{plural(u.count, 'line')} recorded, {u.bytes < 1e6 ? 'under 1' : (u.bytes / 1e6).toFixed(0)} MB on this device.</p>
       {sure ? <div className="row"><Btn kind="danger" onClick={async () => { await clearAudio(); setSure(false); void load() }}>Delete them</Btn><Btn onClick={() => setSure(false)}>Keep them</Btn><p className="small">They’d have to be made again, with new credits.</p></div> : <Btn onClick={() => setSure(true)}>Clear saved voices…</Btn>}
     </section>
   )

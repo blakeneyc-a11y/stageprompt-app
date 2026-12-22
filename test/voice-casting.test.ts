@@ -166,3 +166,37 @@ describe('reading descriptions', () => {
   })
   it('has distinct built-in voices', () => expect(new Set(INFINITY.map(v => v.voiceId)).size).toBe(19))
 })
+
+describe('a play that says little', () => {
+  const men: ElVoice[] = [
+    voice('Gruff Gav', 'male', 'middle_aged', 'british', 'gruff', 'Slow, gruff security guard'),
+    voice('Plain Pete', 'male', 'middle_aged', 'british', 'natural', 'Natural everyday voice', { uses: 10 }),
+    voice('Cabbie Cal', 'male', 'middle_aged', 'american', 'casual', 'Relaxed New York cabbie', { uses: 9e8 }),
+    voice('Hearty Holly', 'female', 'middle_aged', 'british', 'warm', 'Loud, big-hearted landlady'),
+    voice('Cool Claire', 'female', 'middle_aged', 'british', 'crisp', 'Clipped and severe'),
+    voice('Moira', 'female', 'old', 'scottish', 'raspy', 'Raspy Highland voice'),
+    voice('Welsh Win', 'female', 'middle_aged', 'welsh', 'warm', 'Warm'),
+    voice('Greta', 'female', 'old', 'german', 'deep', 'Deep and grand'),
+    voice('Tale Teller', 'neutral', 'middle_aged', 'british', 'calm', 'Narrator', { useCase: 'narrative_story' }),
+  ]
+  const from = (vs: ElVoice[]) => ({ searchLibrary: async () => vs, listVoices: async () => [] })
+  const saying = (p: Play, t: string): Play => ({ ...p, scenes: p.scenes.map(s => ({ ...s, items: s.items.map(i => (i.kind === 'line' ? { ...i, segs: [{ k: 'say' as const, t }] } : i)) })) })
+  const cast = async (p: Play) => Object.fromEntries(Object.entries((await castPlay(p, from(men))).characters).map(([k, v]) => [k, v.name]))
+
+  it('gives someone with no description a plain voice from the right side of the ocean', async () => {
+    const p = makePlay([person('Tibbs', 'male', 'middle', [])], [['Tibbs']])
+    expect(await cast(saying(p, 'My neighbour took a fortnight over the colour, bloody man.'))).toEqual({ Tibbs: 'Plain Pete' })
+    expect(await cast(saying(p, 'My neighbor paid ten dollars for that color, mom.'))).toEqual({ Tibbs: 'Cabbie Cal' })
+  })
+  it('one foreigner does not make the whole play foreign', async () => {
+    const p = saying(makePlay([person('Baroness', 'female', 'old', ['grand'], 'German'), person('Nan', 'female', 'middle', ['loud']), person('Tibbs', 'male', 'middle', [])], [['Baroness', 'Baroness', 'Nan', 'Tibbs']]), 'Mum, the lorry took the biscuits.')
+    expect(await cast(p)).toEqual({ Baroness: 'Greta', Nan: 'Hearty Holly', Tibbs: 'Plain Pete' })
+  })
+  it('a small part gets the voice that is made for it, even when the lead chose first', async () => {
+    const p = saying(makePlay([person('Lead', 'female', 'middle', []), person('Landlady', 'female', 'middle', ['big-hearted', 'loud'])], [['Lead', 'Lead', 'Lead', 'Landlady']]), 'The colour of the lorry was grey.')
+    expect(await cast(p)).toEqual({ Lead: 'Cool Claire', Landlady: 'Hearty Holly' })
+  })
+  it('a Scot is not played by a Welshwoman while a Scottish voice is free', async () => {
+    expect(await cast(makePlay([person('Trader', 'female', 'middle', [], 'Scottish')], [['Trader']]))).toEqual({ Trader: 'Moira' })
+  })
+})

@@ -10,7 +10,7 @@ import { StagePage } from './stage'
 
 export function App() {
   const r = useRoute()
-  useEffect(() => { scrollTo(0, 0) }, [r.page, 'scene' in r ? r.scene : ''])
+  useEffect(() => { scrollTo(0, 0) }, [r.page, 'scene' in r ? r.scene : 'tab' in r ? r.tab : ''])
   return (
     <Catch key={r.page}>
       {r.page === 'add' ? <Add /> : r.page === 'settings' ? <SettingsPage /> : r.page === 'play' ? <PlayPage id={r.id} tab={r.tab} key={r.id} />

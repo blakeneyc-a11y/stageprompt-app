@@ -1,6 +1,6 @@
 /** Working out who a speaker heading means. Pure string work, shared by both readers. */
 
-const TITLE_WORDS = ['MR', 'MRS', 'MS', 'MISS', 'MISTER', 'DR', 'DOCTOR', 'SIR', 'LADY', 'LORD', 'DAME', 'PROF', 'PROFESSOR', 'CAPT', 'CAPTAIN', 'REV', 'THE', 'MASTER', 'MADAME', 'MME', 'MONSIEUR', 'M', 'SGT', 'SERGEANT', 'COL', 'COLONEL', 'INSPECTOR', 'UNCLE', 'AUNT', 'KING', 'QUEEN', 'PRINCE', 'PRINCESS', 'DUKE', 'COUNT', 'COUNTESS']
+const TITLE_WORDS = ['MR', 'MRS', 'MS', 'MISS', 'MISTER', 'DR', 'DOCTOR', 'SIR', 'LADY', 'LORD', 'DAME', 'PROF', 'PROFESSOR', 'CAPT', 'CAPTAIN', 'REV', 'THE', 'MASTER', 'MADAME', 'MME', 'MONSIEUR', 'M', 'SGT', 'SERGEANT', 'COL', 'COLONEL', 'INSPECTOR', 'UNCLE', 'AUNT', 'KING', 'QUEEN', 'PRINCE', 'PRINCESS', 'DUKE', 'COUNT', 'COUNTESS', 'HON', 'HONOURABLE', 'HONORABLE', 'REVEREND', 'MISTRESS', 'SIGNOR', 'SIGNORA', 'HERR', 'FRAU']
 const TITLES = new Set(TITLE_WORDS)
 
 const EVERYONE = /^(ALL|EVERYONE|EVERYBODY|OMNES|TUTTI|COMPANY|ENSEMBLE|FULL COMPANY|WHOLE COMPANY|ALL TOGETHER|TOGETHER)$/
@@ -94,8 +94,10 @@ export class Cast {
     }
     const bySurname = only(k => sameButForTitle(k, key))
     if (bySurname !== undefined) return { index: bySurname, guess: false }
-    if (/^[A-Z]{2,}\.$/i.test(label.trim())) {
-      const short = only(k => k.length > key.length && coreName(k).startsWith(key))
+    const ranked = only(k => ranks(k) === ranks(key) && ranks(k) !== k + '#')
+    if (ranked !== undefined) return { index: ranked, guess: false }
+    if (/^[A-Z]{2,}\.$/i.test(label.trim()) || /\b\p{L}\.?$/u.test(label.trim())) {
+      const short = only(k => abbreviates(key, k)) ?? only(k => k.length > key.length && coreName(k).startsWith(key))
       if (short !== undefined) return { index: short, guess: false }
     }
     if (key.length >= 4) {
@@ -104,6 +106,27 @@ export class Cast {
     }
     return undefined
   }
+}
+
+/** "LADY M" for LADY MACBETH, "ANG" for ANGUS: word for word, some of them cut short. */
+export function abbreviates(short: string, full: string): boolean {
+  const s = short.split(' '), f = full.split(' '), letters = (x: string) => x.replace(/[^\p{L}]/gu, '').length
+  return letters(short) < letters(full) && s.length === f.length && !/\d/.test(short + full) && short.replace(/ /g, '').length > 1
+    && s.every((w, i) => f[i].startsWith(w)) && s.some((w, i) => w === f[i] || w.length > 1)
+}
+
+const ORDINALS = ['FIRST', 'SECOND', 'THIRD', 'FOURTH', 'FIFTH', 'SIXTH', 'SEVENTH', 'EIGHTH', 'NINTH', 'TENTH']
+const CARDINALS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN']
+/** FIRST GUARD, 1ST GUARD, 1 GUARD and GUARD 1 all come out as "GUARD#1". Other names end in a bare #. */
+function ranks(key: string): string {
+  let n: number | undefined
+  const rest = key.split(' ').filter((w, i, all) => {
+    const at = all.length < 2 || n !== undefined ? -1 : /^\d+(?:ST|ND|RD|TH)?$/.test(w) ? parseInt(w) : ORDINALS.indexOf(w) >= 0 ? ORDINALS.indexOf(w) + 1 : i ? CARDINALS.indexOf(w) + 1 : 0
+    if (at <= 0) return true
+    n = at
+    return false
+  })
+  return n === undefined ? `${key}#` : `${rest.join(' ')}#${n}`
 }
 
 /** FINCH / MISS FINCH, and WORTHING / JACK WORTHING, but never MR SMITH / MRS SMITH. */

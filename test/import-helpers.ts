@@ -7,6 +7,8 @@ export type Row = { x: number; t: string; f?: 'i' | 'b'; /** Extra points of spa
 /** Builds a real PDF: each page is a list of printed lines. */
 export async function makePdf(pages: Row[][], opts: { width?: number; footer?: (n: number) => Row } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
+  // The same pages give the same bytes, whatever the clock says.
+  doc.setCreationDate(new Date(0)); doc.setModificationDate(new Date(0))
   const fonts = {
     r: await doc.embedFont(StandardFonts.TimesRoman), i: await doc.embedFont(StandardFonts.TimesRomanItalic), b: await doc.embedFont(StandardFonts.TimesRomanBold),
   }

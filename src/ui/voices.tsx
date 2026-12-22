@@ -1,40 +1,55 @@
 /** Who sounds like what: automatic casting, and changing it by hand. */
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Age, CastVoice, Character, Gender, Play, VoiceBrief } from '../core/types'
 import { asStaged } from '../core/practice'
 import { isLine, spoken } from '../core/types'
 import { applyCast, candidates, castPlay } from '../voice/casting'
 import { planScene } from '../voice/lineaudio'
 import { gel, PLAIN } from './gels'
-import { voiceKit, useKeys, useSettings } from './hooks'
+import { lineAudio, voiceKit, useKeys, useSettings } from './hooks'
 import { Btn, Icon, Note, Segmented, Sheet } from './kit'
 import { Ready } from './scene'
 import { player } from './theatre'
 
 type Update = (f: (p: Play) => Play) => Promise<void>
 
+/** A voice picked by hand while casting was under way stays picked. */
+const castAround = (p: Play, r: Parameters<typeof applyCast>[1]): Play => {
+  const next = applyCast(p, r)
+  return {
+    ...next,
+    characters: next.characters.map((c, i) => (p.characters[i].voice?.chosen ? p.characters[i] : c)),
+    narrator: p.narrator.voice?.chosen ? p.narrator : next.narrator,
+  }
+}
+/** Plays being cast now. It carries on if they leave the page, so coming back must not start it again. */
+const underway = new Map<string, Promise<unknown>>()
+
 /** Casts anyone without a voice, once a key is there. */
 export function useCasting(play: Play | undefined, update: Update) {
   const keys = useKeys()
   const [busy, setBusy] = useState('')
   const [problem, setProblem] = useState('')
-  const running = useRef(false)
   const cast = async (again = false) => {
     const kit = voiceKit()
-    if (!play || !kit || running.current) return
-    running.current = true
+    if (!play || !kit) return
     setProblem('')
     setBusy('Finding voices…')
+    const before = underway.get(play.id)
+    if (before) { await before; return setBusy('') }
+    let over = () => {}
+    underway.set(play.id, new Promise<void>(ok => { over = ok }))
     try {
       const from = again ? { ...play, characters: play.characters.map(c => (c.voice?.chosen ? c : { ...c, voice: undefined })), narrator: play.narrator.voice?.chosen ? play.narrator : { ...play.narrator, voice: undefined } } : play
       const r = await castPlay(from, kit.client, p => setBusy(`Finding voices: ${p.done} of ${p.total}`))
       if (r.problem && ['bad-key', 'network'].includes(r.problem.kind)) setProblem(r.problem.message)
       else {
-        await update(p => applyCast(p, r))
+        await update(p => castAround(p, r))
         if (r.problem) setProblem(`${r.problem.message} I used a standard set of voices for now.`)
       }
     } catch (e) { setProblem((e as Error).message) }
-    running.current = false
+    underway.delete(play.id)
+    over()
     setBusy('')
   }
   const missing = !!play && (play.characters.some(c => !c.voice) || !play.narrator.voice)
@@ -56,21 +71,32 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
   const keys = useKeys(), settings = useSettings()
   const [open, setOpen] = useState<string>()
   const [note, setNote] = useState('')
+  const [getting, setGetting] = useState<string>()
+  const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
+  /** Only the last one asked for may speak, and none once they've left: a scene may have started. */
+  const turn = useRef(0)
+  useEffect(() => () => { turn.current++; player.stop() }, [])
   const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string }[] = [
     ...play.characters.map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description })),
     { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN },
   ]
   async function hear(id: string) {
+    const mine = ++turn.current
     setNote('')
+    player.stop()
     player.unlock()
-    const text = sampleLine(play, id || undefined), kit = voiceKit()
+    const text = sampleLine(play, id || undefined)
     const item = id ? { id: 'try', kind: 'line' as const, who: [id], segs: [{ k: 'say' as const, t: text }] } : { id: 'try', kind: 'dir' as const, text }
     const clip = planScene([item], { ...play, me: undefined }, { ...settings, readDirections: true })[0]
     if (!clip) return
     try {
-      if (kit && clip.voice) await player.play(await kit.audio.ensure(clip))
+      setGetting(id)
+      const blob = clip.voice ? await (voiceKit() ? lineAudio().ensure(clip) : lineAudio().saved(clip)) : undefined
+      if (mine !== turn.current) return
+      setGetting(undefined)
+      if (blob) await player.play(blob)
       else await player.speak(clip.plain, clip.brief, clip.voiceIndex)
-    } catch (e) { setNote((e as Error).message) }
+    } catch (e) { if (mine === turn.current) { setNote((e as Error).message); setGetting(undefined) } }
   }
   const row = rows.find(r => r.id === open)
   return (
@@ -89,15 +115,15 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
               <p className="muted small">Sounds {briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
               <div className="row">
-                <Btn icon="ear" onClick={() => void hear(r.id)}>Hear a line</Btn>
-                <Btn onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
+                <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(r.id)}>{getting === r.id ? 'Fetching…' : 'Hear a line'}</Btn>
+                <Btn aria-label={`${keys.elevenlabs ? 'Change voice' : 'Edit description'} for ${r.name}`} onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
               </div>
             </div>
           </li>
         ))}
       </ul>
       {keys.elevenlabs && <Btn icon="again" disabled={!!casting.busy} onClick={() => void casting.cast(true)}>Cast everyone again</Btn>}
-      <Ready play={asStaged(play)} items={asStaged(play).scenes.flatMap(s => s.items)} includeMe={false} />
+      <Ready play={staged} items={everything} includeMe={false} />
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
     </section>
   )
@@ -115,20 +141,36 @@ function Picker({ play, id, name, brief, voice, update, onClose }: { play: Play;
   const [problem, setProblem] = useState('')
   const [playing, setPlaying] = useState('')
   const current = (): VoiceBrief => ({ ...want, traits: traits.split(',').map(t => t.trim()).filter(Boolean).slice(0, 8) })
+  /** Slow answers to an earlier search, or a sample still loading when the sheet closes, are dropped. */
+  const search = useRef(0), sample = useRef(0)
   async function look(q = query) {
     if (!kit) return
+    const mine = ++search.current
     setList(undefined); setProblem('')
-    try { setList(await candidates(current(), kit.client, { query: q || undefined, role: id ? 'part' : 'narrator' })) } catch (e) { setProblem((e as Error).message); setList([]) }
+    let found: CastVoice[] = [], why = ''
+    try { found = await candidates(current(), kit.client, { query: q || undefined, role: id ? 'part' : 'narrator' }) } catch (e) { why = (e as Error).message }
+    if (mine === search.current) { setList(found); setProblem(why) }
   }
-  useEffect(() => { void look(''); return () => player.stop() }, [])
+  useEffect(() => { void look(''); return () => { sample.current++; player.stop() } }, [])
   async function preview(v: CastVoice) {
     if (!v.previewUrl) return
+    const mine = ++sample.current
+    player.stop()
     player.unlock()
+    setProblem('')
     setPlaying(v.voiceId)
-    try { const r = await fetch(v.previewUrl); if (!r.ok) throw 0; await player.play(await r.blob()) } catch { setProblem('That sample won’t play. You can still pick the voice and use “Hear a line”.') }
-    setPlaying('')
+    try {
+      const r = await fetch(v.previewUrl)
+      if (!r.ok) throw 0
+      const blob = await r.blob()
+      if (mine === sample.current) await player.play(blob)
+    } catch { if (mine === sample.current) setProblem('That sample won’t play. You can still pick the voice and use “Hear a line”.') }
+    if (mine === sample.current) setPlaying('')
   }
-  const save = async (v?: CastVoice) => { const b = current(); await update(p => setPart(p, id, x => ({ ...x, brief: b, voice: v ? { ...v, chosen: true } : x.voice }))); onClose() }
+  const save = (v?: CastVoice) => {
+    const b = current()
+    return update(p => setPart(p, id, x => ({ ...x, brief: b, voice: v ? { ...v, chosen: true } : x.voice }))).then(onClose, () => setProblem('That couldn’t be saved. This device may be out of room.'))
+  }
   return (
     <Sheet title={`Voice for ${name}`} onClose={onClose}>
       <details open={!kit}>
@@ -151,7 +193,7 @@ function Picker({ play, id, name, brief, voice, update, onClose }: { play: Play;
               <li key={v.voiceId} className={v.voiceId === voice?.voiceId ? 'on' : ''}>
                 <button type="button" className="iconbtn" disabled={!v.previewUrl} aria-label={`Hear ${v.name}`} onClick={() => void preview(v)}><Icon name={playing === v.voiceId ? 'ear' : 'play'} /></button>
                 <div><b>{v.name}</b>{v.reason && <small>{v.reason}</small>}</div>
-                <Btn onClick={() => void save(v)}>{v.voiceId === voice?.voiceId ? 'Keep' : 'Use'}</Btn>
+                <Btn aria-label={`${v.voiceId === voice?.voiceId ? 'Keep' : 'Use'} ${v.name}`} onClick={() => void save(v)}>{v.voiceId === voice?.voiceId ? 'Keep' : 'Use'}</Btn>
               </li>
             ))}
           </ul>

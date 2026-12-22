@@ -1,5 +1,5 @@
 /** Choosing how to rehearse a section. */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { asStaged, myLines, pickCues, sceneStats, status } from '../core/practice'
 import type { Help, LineItem, Mode, Play, Scene } from '../core/types'
 import { isLine } from '../core/types'
@@ -7,10 +7,10 @@ import { audioKeys } from '../store/db'
 import { getSettings, setSettings } from '../store/settings'
 import { estimate, planScene, type BuyProgress } from '../voice/lineaudio'
 import { gel } from './gels'
-import { go, playPath, plural, useKeys, usePlay, useSettings, voiceKit } from './hooks'
-import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
+import { go, playPath, plural, useKeys, usePlay, useSettings, useWakeLock, voiceKit } from './hooks'
+import { arrows, Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
 import { Gone } from './play'
-import { book, type Booking } from './theatre'
+import { book, type Request } from './theatre'
 import { ItemText } from './words'
 
 export const MODES: { mode: Mode; name: string; what: string; go: string }[] = [
@@ -23,11 +23,13 @@ export const MODES: { mode: Mode; name: string; what: string; go: string }[] = [
 
 /** Starts something and copes with a refused microphone. */
 export function useStart(playId: string) {
-  const [asking, setAsking] = useState<{ b: Omit<Booking, 'listener' | 'from'> & { from?: number }; why: string }>()
+  const [asking, setAsking] = useState<{ b: Request; why: string }>()
   const [wait, setWait] = useState(false)
-  const start = async (b: Omit<Booking, 'listener' | 'from'> & { from?: number }, type = false) => {
+  const here = useRef(true)
+  useEffect(() => { here.current = true; return () => { here.current = false } }, [])
+  const start = async (b: Request, type = false) => {
     setWait(true)
-    try { await book(b, type); setAsking(undefined); go(playPath(playId, 'stage')) } catch (e) { setAsking({ b, why: (e as Error).message }) }
+    try { if (await book(b, type, () => here.current)) { setAsking(undefined); go(playPath(playId, 'stage')) } } catch (e) { setAsking({ b, why: (e as Error).message }) }
     setWait(false)
   }
   const sheet: ReactNode = asking && (
@@ -46,7 +48,7 @@ export function StartDrill({ play, lines, title, mode = 'cues', kind = 'plain', 
 
 const REMEMBER = 'offbook.how'
 type How = { mode: Mode; help: Help; stop: boolean; gap: boolean }
-const lastHow = (): How => { try { return { mode: 'run', help: 'full', stop: false, gap: false, ...JSON.parse(localStorage.getItem(REMEMBER) ?? '{}') } } catch { return { mode: 'run', help: 'full', stop: false, gap: false } } }
+const lastHow = (): How => { try { const h = { mode: 'run', help: 'full', stop: false, gap: false, ...JSON.parse(localStorage.getItem(REMEMBER) ?? '{}') }; return MODES.some(m => m.mode === h.mode) ? h : { ...h, mode: 'run' } } catch { return { mode: 'run', help: 'full', stop: false, gap: false } } }
 
 export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
   const { data } = usePlay(id)
@@ -78,10 +80,10 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
       {scene.summary && <p className="lead">{scene.summary}</p>}
       <p className="muted">{t.lines ? `${plural(t.lines, 'line')} of yours, ${t.solid} solid.` : 'You’re not in this one, so you can only listen.'}{others.length ? ` With ${new Intl.ListFormat('en').format(others as string[])}.` : ''}</p>
 
-      <ul className="modes" role="radiogroup" aria-label="How to rehearse">
+      <ul className="modes" role="radiogroup" aria-label="How to rehearse" onKeyDown={arrows}>
         {MODES.filter(x => mine.length || x.mode === 'listen').map(x => (
           <li key={x.mode}>
-            <button type="button" role="radio" aria-checked={m.mode === x.mode} onClick={() => setHow({ mode: x.mode })}><b>{x.name}</b><span>{x.what}</span></button>
+            <button type="button" role="radio" aria-checked={m.mode === x.mode} tabIndex={m.mode === x.mode ? 0 : -1} onClick={() => setHow({ mode: x.mode })}><b>{x.name}</b><span>{x.what}</span></button>
             {m.mode === x.mode && (
               <div className="opts">
                 {x.mode === 'run' && <><Segmented<Help> label="How much of your lines to show" value={how.help} onChange={help => setHow({ help })} options={[{ v: 'full', t: 'All my words' }, { v: 'initials', t: 'First letters' }, { v: 'hidden', t: 'Nothing' }]} />
@@ -108,6 +110,9 @@ export function Ready({ play, items, includeMe }: { play: Play; items: Scene['it
   const [going, setGoing] = useState<BuyProgress>()
   const [said, setSaid] = useState('')
   const [ctl, setCtl] = useState<AbortController>()
+  useWakeLock(!!going)
+  // Credits shouldn't go on being spent with no Stop button in sight.
+  useEffect(() => () => ctl?.abort(), [ctl])
   const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe])
   useEffect(() => { audioKeys().then(setHave, () => setHave(new Set())) }, [going === undefined])
   if (!keys.elevenlabs || !have || !plan.length || plan.some(p => !p.voice)) return null
@@ -121,7 +126,7 @@ export function Ready({ play, items, includeMe }: { play: Play; items: Scene['it
   }
   return (
     <div className="readybox">
-      {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}…</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
+      {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
         : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. It happens as you go, once only.</p><Btn onClick={() => void make()}>Record them now</Btn></>
         : <p><Icon name="check" size={18} /> Every voice is saved on this device. Runs of this section cost nothing more.</p>}
       {said && <Note kind="warn">{said}</Note>}

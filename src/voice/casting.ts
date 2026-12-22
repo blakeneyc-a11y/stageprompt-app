@@ -2,6 +2,7 @@
 import type { Age, CastVoice, Character, Gender, Play, VoiceBrief } from '../core/types'
 import { isLine, spoken } from '../core/types'
 import { VoiceError, type ElVoice, type LibraryQuery, type VoiceClient } from './elevenlabs'
+import { LIKE } from './manner'
 
 type Library = Pick<VoiceClient, 'searchLibrary' | 'listVoices'>
 
@@ -42,7 +43,7 @@ const ACCENTS: [name: string, words: RegExp, ask: string[], family: string][] = 
   ['us southern', /southern(?! (irish|england|english))|texa[ns]|appalach|alabama|mississippi|louisiana|kentucky|deep south/, ['us southern', 'american'], 'north american'],
   ['quebecois', /qu[eé]b|french[- ]canadian|acadian/, ['french', 'canadian'], 'french'],
   ['canadian', /canad|newfoundland|ontario|maritime|vancouver|toronto/, ['canadian', 'american'], 'north american'],
-  ['british', /brit|english|england|london|cockney|\brp\b|received pron|yorkshire|manc|liverpool|scouse|geordie|estuary|\buk\b/, ['british'], 'british isles'],
+  ['british', /brit|english|england|london|cockney|\brp\b|received pron|yorkshire|lancash|manc|liverp|scouse|geordie|brummie|birmingham|midlands|west country|cornish|northern(?! ir)|estuary|\buk\b/, ['british'], 'british isles'],
   ['northern irish', /northern ir|belfast|ulster/, ['northern irish', 'irish'], 'british isles'],
   ['irish', /irish|ireland|dublin|cork\b/, ['irish'], 'british isles'],
   ['scottish', /scot|glasgow|edinburgh/, ['scottish'], 'british isles'],
@@ -62,13 +63,14 @@ const ACCENTS: [name: string, words: RegExp, ask: string[], family: string][] = 
   ['french', /french|france|paris/, ['french'], 'french'],
   ['italian', /ital|sicil|rome\b/, ['italian'], 'mediterranean'],
   ['spanish', /spanish|spain|castil/, ['spanish'], 'hispanic'],
+  ['portuguese', /portug|brazil/, ['portuguese', 'brazilian'], 'hispanic'],
   ['mexican', /mexic|latin|hispanic|cuban|puerto|colombia|argentin/, ['mexican', 'latin american'], 'hispanic'],
   ['greek', /greek|greece/, ['greek'], 'mediterranean'],
   ['chinese', /chin(a|ese)|mandarin|cantonese/, ['chinese'], 'east asian'],
   ['japanese', /japan/, ['japanese'], 'east asian'],
   ['korean', /korea/, ['korean'], 'east asian'],
-  ['arabic', /arab|egypt|leban|syria|middle eastern|persian|iran/, ['arabic'], 'middle eastern'],
-  ['american', /americ|\bu\.?s\.?a?\b|new york|brooklyn|bronx|boston|midwest|californ|chicago|new england|standard|neutral/, ['american'], 'north american'],
+  ['arabic', /arab|egypt|leban|syria|middle eastern|persian|iran|turk/, ['arabic'], 'middle eastern'],
+  ['american', /americ|\bu\.?s\.?a?\b|new york|brooklyn|bronx|boston|midwest|californ|chicago|new england|transatlantic|standard|neutral/, ['american'], 'north american'],
 ]
 type Accent = { name: string; ask: string[]; family: string }
 export function readAccent(s?: string): Accent | undefined {
@@ -78,32 +80,14 @@ export function readAccent(s?: string): Accent | undefined {
   return hit ? { name: hit[0], ask: hit[2], family: hit[3] } : { name: t, ask: [t], family: t }
 }
 
-/** Words that mean much the same about a voice. A trait matches its whole row, its own word best. */
-const LIKE: string[][] = [
-  ['weary', 'tired', 'exhausted', 'worn', 'world-weary', 'jaded', 'resigned', 'weathered'],
-  ['dry', 'deadpan', 'sardonic', 'wry', 'sarcastic', 'ironic', 'droll'],
-  ['soft', 'soft-spoken', 'gentle', 'quiet', 'calm', 'calming', 'soothing', 'hushed', 'whispery', 'meek', 'tender', 'relaxing'],
-  ['shy', 'timid', 'meek', 'reserved', 'hesitant', 'awkward', 'nervous', 'anxious', 'jittery', 'neurotic', 'fragile', 'vulnerable'],
-  ['warm', 'kind', 'friendly', 'caring', 'motherly', 'fatherly', 'pleasant', 'nurturing', 'comforting', 'genial', 'loving'],
-  ['harsh', 'gruff', 'rough', 'gravelly', 'raspy', 'husky', 'hoarse', 'grumpy', 'gritty', 'crusty', 'surly'],
-  ['deep', 'low', 'booming', 'resonant', 'bass', 'rich'],
-  ['bright', 'cheerful', 'upbeat', 'bubbly', 'energetic', 'lively', 'perky', 'excited', 'enthusiastic', 'hyper', 'hyped', 'exuberant'],
-  ['stern', 'authoritative', 'commanding', 'serious', 'strict', 'formal', 'firm', 'powerful', 'imposing', 'cold', 'severe'],
-  ['confident', 'bold', 'assured', 'brash', 'strong', 'cocky'],
-  ['posh', 'refined', 'elegant', 'sophisticated', 'classy', 'crisp', 'upper-class', 'proper', 'polished', 'aristocratic', 'prim'],
-  ['sly', 'mischievous', 'cunning', 'playful', 'cheeky', 'trickster', 'charming', 'roguish'],
-  ['sinister', 'menacing', 'villain', 'villainous', 'evil', 'dark', 'threatening', 'creepy', 'ominous'],
-  ['sad', 'melancholy', 'melancholic', 'mournful', 'wistful', 'sombre', 'somber', 'haunted', 'lonely'],
-  ['sultry', 'seductive', 'sensual', 'flirtatious', 'breathy', 'smooth', 'velvety', 'glamorous'],
-  ['intense', 'dramatic', 'passionate', 'fierce', 'angry', 'volatile', 'aggressive', 'fiery', 'theatrical'],
-  ['wise', 'mature', 'thoughtful', 'grandfatherly', 'grandmotherly', 'seasoned', 'measured'],
-  ['casual', 'laid-back', 'relaxed', 'chill', 'easygoing', 'natural', 'laconic'],
-  ['curious', 'imaginative', 'precocious', 'intelligent', 'articulate', 'clever', 'inquisitive', 'earnest'],
-  ['eccentric', 'quirky', 'odd', 'strange', 'whimsical', 'weird', 'otherworldly', 'dreamy'],
-]
+const PLAIN = /natural|neutral|casual|professional|warm|calm|pleasant|confident|clear|crisp|friendly|conversational/
+const COLOURED = /gruff|rasp|gravel|husk|hoarse|boom|feisty|fierce|intense|quirky/
+/** A turn: right when the script asks for it, wrong otherwise. */
+const MARKED = new Set('cockney yorkshire scouse geordie brummie hillbilly redneck comic comedic drunk drunken cackling villain villainous evil demon demonic monster witch crone goblin ogre troll pirate robot robotic alien cartoon cartoonish exaggerated wheedling sultry seductive noir sinister menacing brooding trailer santa cowboy rancher wizard zombie giant squeaky nasal auctioneer flirtatious whispery asmr'.split(' '))
 const CLASH: [string, string][] = [
   ['soft', 'harsh'], ['soft', 'bright'], ['soft', 'intense'], ['weary', 'bright'], ['sad', 'bright'],
   ['warm', 'sinister'], ['warm', 'stern'], ['shy', 'confident'], ['shy', 'stern'], ['deep', 'bright'],
+  ['casual', 'bright'], ['casual', 'intense'], ['posh', 'casual'], ['stern', 'soft'], ['stern', 'weary'],
 ]
 const words = (s: string) => new Set(s.toLowerCase().match(/[a-zà-ÿ]+(-[a-zà-ÿ]+)*/g)?.flatMap(w => [w, ...w.split('-')]) ?? [])
 const sameWord = (a: string, b: string) => a === b || (a.length > 4 && b.length > 4 && a.slice(0, 5) === b.slice(0, 5))
@@ -116,14 +100,14 @@ function matchTraits(traits: string[], v: ElVoice) {
   let score = 0
   for (const t of traits) {
     const ws = [...words(t)]
-    if (ws.some(w => holds(hay, w))) { score += 9; heard.push(t.toLowerCase()); continue }
+    if (ws.some(w => holds(hay, w))) { score += 12; heard.push(t.toLowerCase()); continue }
     const near = ws.flatMap(rowsOf).flat().find(w => holds(hay, w))
-    if (near) { score += 5; heard.push(near); continue }
+    if (near) { score += 7; heard.push(near); continue }
     const against = ws.flatMap(rowsOf).some(row => CLASH.some(([a, b]) =>
       (row[0] === a && holds(hay, b)) || (row[0] === b && holds(hay, a))))
     if (against) score -= 6
   }
-  return { score: Math.max(-12, Math.min(score, 28)), heard }
+  return { score: Math.max(-12, Math.min(score, 36)), heard }
 }
 
 const speaksEnglish = (v: ElVoice) =>
@@ -139,6 +123,9 @@ const NATIVE = new Set(['north american', 'british isles', 'antipodean'])
 
 type Role = 'part' | 'narrator'
 
+/** Whether the script asks for somewhere smaller than the library's own label. */
+const local = (said: string, a: Accent) => said.trim().toLowerCase() !== a.name && a.name !== said.trim().toLowerCase().replace(/^us /, '')
+
 /** How well a voice fits a brief; null when it can't play the part at all. */
 export function score(v: ElVoice, b: VoiceBrief, role: Role = 'part', house?: Accent): number | null {
   const child = readsAsChild(v)
@@ -147,7 +134,7 @@ export function score(v: ElVoice, b: VoiceBrief, role: Role = 'part', house?: Ac
     const boy = b.age === 'child' && b.gender === 'male' && child && /\bboy\b/.test(about(v))
     if (v.gender !== b.gender && !boy) return null
   }
-  let s = b.gender === 'neutral' && v.gender === 'neutral' ? 6 : 0
+  let s = b.gender === 'neutral' && v.gender === 'neutral' ? 2 : 0
 
   const age = ageOf(v)
   if (b.age === 'child') s += child ? 45 : age === 'young' ? 5 : -45
@@ -158,18 +145,30 @@ export function score(v: ElVoice, b: VoiceBrief, role: Role = 'part', house?: Ac
 
   const want = readAccent(b.accent), has = readAccent(v.accent)
   if (want) {
-    s += !has ? 0 : has.name === want.name ? 25 : has.family === want.family ? 13 : NATIVE.has(has.family) && NATIVE.has(want.family) ? -8 : -18
+    // A Canadian and an American can cover for each other. A Scot and a Welshwoman can't.
+    const [same, cousin] = want.family === 'north american' ? [30, 18] : want.family === 'british isles' ? [40, 0] : [32, 6]
+    s += !has ? 0 : has.name === want.name ? same : has.family === want.family ? (has.name === 'us southern' ? 0 : cousin) : NATIVE.has(has.family) && NATIVE.has(want.family) ? -8 : -18
+    // "Yorkshire" and "Cockney" are both filed under British, but not by anyone's ear.
+    if (has && b.accent && local(b.accent, want) && about(v).includes(b.accent.toLowerCase())) s += 12
   } else if (has) {
-    s += house && has.name === house.name ? 8
-      : house && has.family === house.family ? 5
-      : ['north american', 'british isles'].includes(has.family) ? 2 : -10
+    // Nobody is said to come from elsewhere, so they should sound as if they live in the same play.
+    s += house && has.name === house.name ? 14
+      : has.name === 'us southern' ? -8
+      : house && has.family === house.family ? 0
+      : ['north american', 'british isles'].includes(has.family) ? (house ? -4 : 2) : -12
   }
 
-  s += matchTraits(b.traits, v).score
+  const manner = matchTraits(b.traits, v)
+  s += manner.score
+  if (!manner.heard.length) s += PLAIN.test(v.descriptive ?? '') ? 4 : COLOURED.test(v.descriptive ?? '') ? -6 : 0
+  // A part the script says little about should get a plain voice, not somebody's party piece.
+  const asked = words([...b.traits, b.accent ?? '', b.evidence ?? ''].join(' '))
+  s -= Math.min(16, [...words(about(v))].filter(w => MARKED.has(w) && !holds(asked, w)).length * 8)
 
   const use = (v.useCase ?? '').replace(/_/g, ' ')
   if (role === 'narrator') s += /narrat|story/.test(use) ? 15 : /informative|educat/.test(use) ? 5 : /character/.test(use) ? -4 : 0
   else s += /character|conversation|animation/.test(use) ? 10 : /narrat|story/.test(use) ? 4 : 0
+  if (b.age !== 'child' && about(v).search(AUDIENCE) >= 0) s -= 8
   if (/advert|social|\bads?\b/.test(use)) s -= 8
 
   if (v.category === 'professional' || v.category === 'high_quality') s += 3
@@ -191,7 +190,7 @@ export function alike(a: ElVoice, b: ElVoice): number {
   if (a.ownerId && a.ownerId === b.ownerId && firstName(a) === firstName(b)) return 1
   const age = ageOf(a) === ageOf(b), accent = readAccent(a.accent)?.name === readAccent(b.accent)?.name
   const kind = !!a.descriptive && a.descriptive === b.descriptive
-  return age && accent && kind ? 0.8 : age && accent ? 0.3 : kind && (age || accent) ? 0.25 : 0
+  return age && accent && kind ? 0.8 : age && accent ? 0.15 : kind && (age || accent) ? 0.25 : 0
 }
 
 type Taken = { voice: ElVoice; scenes: Set<string> | 'all' }
@@ -202,11 +201,13 @@ function pick(pool: ElVoice[], b: VoiceBrief, scenes: Taken['scenes'], taken: Ta
   for (const v of pool) {
     const fit = score(v, b, role, house)
     if (fit === null) continue
-    let s = fit, twin = false
+    let s = fit, twin = false, worst = 0
     for (const t of taken) {
       const near = alike(v, t.voice), together = meet(scenes, t.scenes)
-      if (near === 1) { twin = true; s -= together ? 200 : 20 } else s -= near * (together ? 40 : 14)
+      if (near === 1) { twin = true; s -= together ? 200 : 20 } else worst = Math.max(worst, near * (together ? 40 : 14))
     }
+    // Measured against the closest voice only: in a big cast of one country everybody is a little like everybody.
+    s -= worst
     if (twin) { if (s > reuseScore) { reuse = v; reuseScore = s } }
     else if (s > bestScore) { best = v; bestScore = s }
   }
@@ -300,7 +301,7 @@ function queriesFor(b: VoiceBrief, role: Role, house?: Accent): LibraryQuery[] {
   const q: LibraryQuery[] = []
   if (want) {
     for (const accent of want.ask) q.push({ ...base, age, accent })
-    q.push({ ...base, accent: want.ask[0] }, { ...base, search: `${want.name} accent` })
+    q.push({ ...base, accent: want.ask[0] }, { ...base, search: local(b.accent!, want) ? b.accent! : `${want.name} accent` })
   } else if (house) q.push({ ...base, age, accent: house.ask[0] })
   q.push({ ...base, age, useCases: [role === 'narrator' ? 'narrative_story' : 'characters_animation'] }, { ...base, age })
   for (const t of b.traits.slice(0, 2)) q.push({ ...base, age, search: t })
@@ -337,12 +338,27 @@ function measure(play: Play) {
   }
   const count = new Map<string, number>()
   for (const c of play.characters) { const a = readAccent(c.brief.accent); if (a) count.set(a.name, (count.get(a.name) ?? 0) + (size.get(c.id) ?? 1)) }
-  const common = [...count].sort((a, b) => b[1] - a[1])[0]?.[0]
-  return { size, scenes, house: readAccent(common) }
+  // One German in a play makes a German, not a German play.
+  const all = [...size.values()].reduce((a, b) => a + b, 0)
+  const common = [...count].sort((a, b) => b[1] - a[1]).find(([name, n]) => (n >= all * 0.4 && HOME[readAccent(name)!.family]) || (n >= all * 0.25 && play.characters.filter(c => readAccent(c.brief.accent)?.name === name).length > 1))?.[0]
+  // An Alabama waitress puts the diner in America, though not everyone in it need drawl.
+  const nearby = [...count].sort((a, b) => b[1] - a[1]).map(([name]) => HOME[readAccent(name)!.family]).find(Boolean)
+  return { size, scenes, house: readAccent(common ?? play.narrator.brief.accent ?? spelling(play) ?? nearby) }
+}
+
+const HOME: Record<string, string> = { 'north american': 'american', 'british isles': 'british', antipodean: 'australian' }
+const BRITISH = /\b(?:colour\w*|(?:hon|fav|neighb|behavi|hum|lab)our\w*|\w{3,}ised?|grey|theatre|centre|mum|bloody|whilst|fortnight|quid|shillings?|sixpence|cheque|pyjamas|arse|bloke|bugger|flat|lorry|biscuits?|pavement|london|shropshire|cockney|thou|thee|thy|hath|doth|'tis|'twas|shan't|my lord|m'lord)\b/g
+const AMERICAN = /\b(?:color\w*|(?:hon|fav|neighb|behavi|hum|lab)or(?:s|ed|ing|able|ite|hood)?|\w{3,}[^s]ized?|gray|mom|mommy|gotten|sidewalk|dollars?|bucks|y'all|ma'am|apartment|diner|new york|chicago|texas|faucet|flashlight|truck|closet|candy|gonna|ain't)\b/g
+/** Which side of the Atlantic the words come from, when nobody says. Early modern English counts as British. */
+function spelling(play: Play): string | undefined {
+  const text = play.scenes.flatMap(s => s.items).map(i => (isLine(i) ? spoken(i) : i.text)).join(' ').toLowerCase().replace(/’/g, "'")
+  const b = text.match(BRITISH)?.length ?? 0, a = text.match(AMERICAN)?.length ?? 0
+  return b >= 3 && b > a * 2 ? 'british' : a >= 3 && a > b * 2 ? 'american' : undefined
 }
 
 function assign(play: Play, pool: ElVoice[], onEach?: (c: Character) => void): Pick<CastResult, 'characters' | 'narrator'> {
-  const { size, scenes, house } = measure(play)
+  const { size, scenes, house: known } = measure(play)
+  let house = known
   const characters: Record<string, CastVoice> = {}
   const taken: Taken[] = []
   const where = (c: Character) => scenes.get(c.id) ?? new Set<string>()
@@ -353,11 +369,34 @@ function assign(play: Play, pool: ElVoice[], onEach?: (c: Character) => void): P
   const order = play.characters.filter(c => !characters[c.id]).sort((a, b) => (size.get(b.id) ?? 0) - (size.get(a.id) ?? 0))
   const choose = (b: VoiceBrief, at: Taken['scenes'], role: Role): CastVoice => {
     const v = pick(pool, b, at, taken, role, house) ?? INFINITY[0]
+    // With nothing else to go on, everyone sounds as if they live near the first person cast.
+    const own = readAccent(v.accent)
+    if (!house && !b.accent && own && HOME[own.family]) house = readAccent(HOME[own.family])
     taken.push({ voice: v, scenes: at })
     return toCast(v, b)
   }
-  for (const c of order) { characters[c.id] = choose(c.brief, where(c), 'part'); onEach?.(c) }
+  const cast = new Map<string, ElVoice>()
+  for (const c of order) { characters[c.id] = choose(c.brief, where(c), 'part'); cast.set(c.id, taken.at(-1)!.voice); onEach?.(c) }
+  trade(order, cast, (c, v) => score(v, c.brief, 'part', house), size)
+  for (const c of order) characters[c.id] = toCast(cast.get(c.id)!, c.brief)
   return { characters, narrator: own?.chosen ? own : choose(play.narrator.brief, 'all', 'narrator') }
+}
+
+/** The lead chose first and may have taken what suited a smaller part far better. Two people swap when the play gains by it. */
+function trade(people: Character[], cast: Map<string, ElVoice>, fit: (c: Character, v: ElVoice) => number | null, size: Map<string, number>) {
+  const weight = (c: Character) => 1 + Math.log10(1 + (size.get(c.id) ?? 0))
+  const shared = (v: ElVoice) => [...cast.values()].filter(x => x.voiceId === v.voiceId).length > 1
+  for (let round = 0, moved = true; moved && round < 4; round++) {
+    moved = false
+    people.forEach((a, i) => people.slice(i + 1).forEach(b => {
+      const va = cast.get(a.id)!, vb = cast.get(b.id)!
+      if (shared(va) || shared(vb)) return
+      const now = [fit(a, va), fit(b, vb)], then = [fit(a, vb), fit(b, va)]
+      if (then[0] === null || then[1] === null) return
+      const gain = (then[0] - (now[0] ?? 0)) * weight(a) + (then[1] - (now[1] ?? 0)) * weight(b)
+      if (gain > 6) { cast.set(a.id, vb); cast.set(b.id, va); moved = true }
+    }))
+  }
 }
 
 /** Casting with the built-in short list only: no search needed. */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type ButtonHTMLAttributes, type KeyboardEvent } from 'react'
 
 const PATHS: Record<string, string> = {
   back: 'M15 5l-7 7 7 7', close: 'M6 6l12 12M18 6L6 18', play: 'M8 5.5v13l11-6.5z', pause: 'M8 5v14M16 5v14',
@@ -19,11 +19,25 @@ export const IconBtn = ({ icon, label, ...p }: ButtonHTMLAttributes<HTMLButtonEl
   <button type="button" className="iconbtn" aria-label={label} title={label} {...p}><Icon name={icon} /></button>
 )
 
+const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
+/** Arrow keys move between radio buttons, as they do between the browser's own. */
+export function arrows(e: KeyboardEvent<HTMLElement>) {
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=radio]')].filter(x => x.closest('[role=radiogroup]') === e.currentTarget)
+  const at = all.indexOf(e.target as HTMLElement), step = STEP[e.key]
+  if (!step || at < 0) return
+  e.preventDefault()
+  e.stopPropagation()
+  const next = all[(at + step + all.length) % all.length]
+  next.focus()
+  next.click()
+}
+
 export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { v: T; t: string }[]; onChange: (v: T) => void }) {
+  const known = options.some(o => o.v === value)
   return (
-    <div className="seg" role="radiogroup" aria-label={label}>
+    <div className="seg" role="radiogroup" aria-label={label} onKeyDown={arrows}>
       {options.map(o => (
-        <button type="button" key={o.v} role="radio" aria-checked={o.v === value} onClick={() => onChange(o.v)}>{o.t}</button>
+        <button type="button" key={o.v} role="radio" aria-checked={o.v === value} tabIndex={o.v === value || !known ? 0 : -1} onClick={() => onChange(o.v)}>{o.t}</button>
       ))}
     </div>
   )
@@ -41,13 +55,17 @@ export const Bar = ({ pct, label }: { pct: number; label: string }) => (
 /** A native dialog: it traps focus, closes on Escape, and slides up from the bottom on a phone. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  /** Selecting text and letting go outside the sheet is not a tap outside it. */
+  const pressed = useRef(false)
+  // Before the page is painted, and undone before it leaves the page: that is what puts focus back where it was.
+  useLayoutEffect(() => {
     const d = ref.current!
     if (!d.open) d.showModal()
     return () => d.close()
   }, [])
   return (
-    <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === ref.current) onClose() }}>
+    <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onClose={() => { if (ref.current) onClose() }}
+      onPointerDown={e => { pressed.current = e.target === ref.current }} onClick={e => { if (pressed.current && e.target === ref.current) onClose() }}>
       <div className="sheet-in">
         <header><h2>{title}</h2><IconBtn icon="close" label="Close" onClick={onClose} /></header>
         {children}

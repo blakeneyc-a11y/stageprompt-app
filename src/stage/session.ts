@@ -21,8 +21,12 @@ export type View = {
   target?: string
   /** 0 shows every word, 1 none. Build only. */
   fade?: number
-  /** How much has been given away: nothing, the opening phrase, all of it. */
+  /** True while `item` is being played as the cue for the next line, even if I say it myself. */
+  cue?: boolean
+  /** How much has been given away: nothing, a few words, all of it. */
   reveal: 0 | 1 | 2
+  /** The few words given at reveal 1. `mid` when they pick up part-way through the line. */
+  given?: { text: string; mid?: boolean }
   at: number
   total: number
   /** Where Build has got to within a speech. */
@@ -37,8 +41,8 @@ export type View = {
 
 export type Deps = {
   player: Pick<Player, 'play' | 'speak' | 'stop' | 'pause' | 'resume'>
-  /** Absent without an ElevenLabs key: the device's own voices are used. */
-  audio?: Pick<LineAudio, 'ensure' | 'prefetch'>
+  /** Absent: the device's own voices are used. */
+  audio?: Pick<LineAudio, 'ensure' | 'prefetch'> & Partial<Pick<LineAudio, 'saved'>>
   /** Absent when lines are typed. */
   listener?: Pick<Listener, 'start' | 'finish' | 'cancel'>
   sleep?: (ms: number) => Promise<void>
@@ -130,8 +134,16 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let run = 0
   let at = cfg.from ?? 0
   let stepAt = 0
-  let deviceOnly = !deps.audio
-  let held: 'playing' | 'yours' | undefined
+  /** Set once making new clips is hopeless. Ones already on the device still play. */
+  let savedOnly = false
+  /** Shut while paused part-way through something. Whatever comes next waits here. */
+  let gate: { wait: Promise<void>; open: () => void } | undefined
+  /** The half of a line they had before calling for the rest. */
+  let carry = { id: '', text: '' }
+  /** Lines said but still being checked. */
+  let pending = 0
+  let silences = 0
+  let hearing = 0
   let answer: ((how: 'again' | 'next') => void) | undefined
   let typedLine: ((t: string) => void) | undefined
   const watchers = new Set<() => void>(), ears = new Set<(n: number) => void>()
@@ -141,19 +153,26 @@ export function createSession(cfg: Config, deps: Deps): Session {
   const level = (n: number) => { for (const f of [...ears]) f(n) }
   const mine = (i: Item): i is LineItem => isLine(i) && i.who.includes(me) && !!spoken(i)
 
+  const openGate = () => { const g = gate; gate = undefined; g?.open() }
   const quiet = () => {
     run++
+    hearing++
+    silences = 0
     answer = undefined
     typedLine = undefined
-    held = undefined
+    openGate()
     deps.player.stop()
     deps.listener?.cancel()
     level(0)
   }
   const check = (r: number) => { if (r !== run) throw new Stale() }
+  const steady = async (r: number) => { while (gate) await gate.wait; check(r) }
+  /** A silence that a pause can hold. */
+  const rest = async (ms: number, r: number) => { for (let left = ms; left > 0; left -= 250) { await sleep(Math.min(250, left)); await steady(r) } }
   /** Starts a fresh run, dropping whatever was going on. */
   const launch = (work: (r: number) => Promise<void>) => {
     quiet()
+    if (view.trouble) set({ trouble: undefined })
     const r = run
     work(r).catch(e => {
       if (e instanceof Stale || r !== run) return
@@ -166,38 +185,42 @@ export function createSession(cfg: Config, deps: Deps): Session {
   const clips = (list: Item[], includeMe: boolean, directions = settings.readDirections) =>
     planScene(list, play, { ...settings, readDirections: directions }, { includeMe })
 
-  async function sound(p: PlanItem, r: number) {
-    if (!deviceOnly && p.voice) {
-      let blob: Blob | undefined
+  async function sound(p: PlanItem, r: number, still = () => check(r)) {
+    const ready = async () => { while (gate) await gate.wait; still() }
+    let blob: Blob | undefined
+    if (p.voice && deps.audio && savedOnly) blob = await deps.audio.saved?.(p).catch(() => undefined)
+    else if (p.voice && deps.audio) {
       const slow = setTimeout(() => { if (r === run && view.phase === 'playing') set({ phase: 'loading' }) }, 350)
       try {
-        blob = await deps.audio!.ensure(p)
+        blob = await deps.audio.ensure(p)
       } catch (e) {
-        check(r)
+        still()
         const kind = (e as { kind?: string }).kind
         // A bad key or no credits won't mend itself mid-scene, so stop asking and keep the scene going.
-        if (kind && ['bad-key', 'no-permission', 'out-of-credits', 'needs-paid-plan', 'network'].includes(kind)) deviceOnly = true
+        if (kind && ['bad-key', 'no-permission', 'out-of-credits', 'needs-paid-plan', 'network'].includes(kind)) savedOnly = true
         set({ notice: `${(e as Error).message} Using this device’s own voice for now.` })
       } finally { clearTimeout(slow) }
-      check(r)
-      if (view.phase === 'loading') set({ phase: 'playing' })
-      if (blob) { await deps.player.play(blob, { rate: settings.speed }); check(r); return }
     }
-    await deps.player.speak(p.plain, p.brief, p.voiceIndex, settings.speed)
-    check(r)
+    await ready()
+    if (view.phase === 'loading') set({ phase: 'playing' })
+    if (blob) await deps.player.play(blob, { rate: settings.speed })
+    else await deps.player.speak(p.plain, p.brief, p.voiceIndex, settings.speed)
+    still()
   }
   async function perform(item: Item, r: number, includeMe = false) {
     for (const p of clips([item], includeMe)) await sound(p, r)
   }
-  const readyAhead = (from: number) => {
-    if (deviceOnly || !deps.audio) return
-    void deps.audio.prefetch(clips(items.slice(from, from + 10), mode === 'listen' && !cfg.gap), 4)
-  }
+  const fetchAhead = (list: Item[], includeMe: boolean) => { if (!savedOnly) void deps.audio?.prefetch(clips(list, includeMe), 4) }
+  const readyAhead = (from: number) => fetchAhead(items.slice(from, from + 10), mode === 'listen' && !cfg.gap)
 
   // ---- listening ----
 
+  /** They've probably walked away. */
+  const walkedOff = () => set({ phase: 'paused', notice: 'I stopped because I couldn’t hear you. Press play when you’re ready.' })
+
   /** Waits for the actor. Resolves with what was heard, or typed. */
   async function hearThem(line: LineItem, text: string, r: number, onSpoken?: (ms: number) => void): Promise<string> {
+    await steady(r)
     set({ phase: 'yours', partial: '' })
     if (!deps.listener) return new Promise<string>(ok => { typedLine = ok })
     const heard = await deps.listener.start({
@@ -212,8 +235,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
 
   const record = (line: LineItem, g: Grade, prompted: boolean) => {
     const result: Result = { line, grade: g, prompted }
+    carry = { id: '', text: '' }
     cfg.onAttempt?.(line, { at: now(), mode, score: g.score, said: g.said, help, prompted }, g)
-    set({ last: result, results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
+    set({ last: result, notice: undefined, results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
     return result
   }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
@@ -225,26 +249,36 @@ export function createSession(cfg: Config, deps: Deps): Session {
     return how
   }
 
-  /** Speaks the opening phrase, or the whole line the second time, and shows it. */
-  async function giveLine(line: LineItem, text: string, r: number) {
+  /** Shows the marks for a moment and goes on, unless they ask to hear the line: then it waits. */
+  async function flash(ms: number, r: number): Promise<'again' | 'next'> {
+    set({ phase: 'feedback' })
+    const h = hearing
+    await sleep(ms)
+    await steady(r)
+    return hearing === h ? 'next' : feedback(r)
+  }
+
+  /** Speaks the opening phrase (or the next few words, if they had some of it), then the whole line the second time. */
+  async function giveLine(line: LineItem, text: string, r: number, had = '') {
     const next = Math.min(2, view.reveal + 1) as 1 | 2
-    set({ reveal: next, phase: 'playing' })
-    const words = next === 1 ? opening(text) : text
+    const left = had && restOf(mark(text, had))
+    const words = next === 1 ? opening(left || text) : text
+    set({ reveal: next, phase: 'playing', given: { text: words, mid: !!left } })
     for (const p of clips([{ ...line, segs: [{ k: 'say', t: words }] }], true, false)) await sound(p, r)
   }
 
   // ---- a scene, straight through ----
 
-  async function scene(r: number, prompted = false, carried = '') {
+  async function scene(r: number, prompted = false) {
     let nudged = false, keep = false
     for (; at < items.length; at++) {
       const item = items[at]
-      if (!prompted) set({ item, before: lineBefore(items, at), at, reveal: keep ? view.reveal : 0, partial: '', target: undefined })
+      if (!prompted) set({ item, before: lineBefore(items, at), at, reveal: keep ? view.reveal : 0, partial: '', target: undefined, cue: false })
       keep = false
       if (!isLine(item)) {
         set({ phase: 'playing' })
         if (settings.readDirections) await perform(item, r)
-        else if (isBeat(item.text)) { await sleep(700); check(r) }
+        else if (isBeat(item.text)) await rest(700, r)
         continue
       }
       if (!mine(item)) {
@@ -255,41 +289,45 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       if (mode === 'listen') {
         set({ phase: 'playing' })
-        if (cfg.gap) { await sleep(1000 * countWords(spoken(item)) / PACE / settings.speed + 500); check(r) }
+        if (cfg.gap) await rest(1000 * countWords(spoken(item)) / PACE / settings.speed + 500, r)
         else await perform(item, r, true)
         continue
       }
 
       // "Beat." between two of my speeches isn't a place to stop: they get said in one go, so they are heard in one go.
       const { lines: turn, end } = settings.readDirections ? { lines: [item], end: at } : turnFrom(at)
-      const text = turn.map(spoken).join(' '), here = at, wasPrompted = prompted, had = carried
+      const text = turn.map(spoken).join(' '), here = at, wasPrompted = prompted, had = carry.id === item.id ? carry.text : ''
       prompted = false
-      carried = ''
       if (turn.length > 1) set({ target: text })
       readyAhead(end + 1)
+      const shown = view.reveal
       const settle = (said: string) => {
-        const full = had ? `${had} ${said}` : said
-        const g = mark(text, full)
+        let full = had ? `${had} ${said}` : said
+        let g = mark(text, full)
+        // Given the next few words, some carry on and some start the line again.
+        if (had && said) { const alone = mark(text, said); if (alone.score >= g.score) { g = alone; full = said } }
         if (g.calledForLine || (said && mark(text, said).calledForLine)) return 'line' as const
         // "What is it… line?" Keep the part they had and give them the rest.
-        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && g.score < SLIP) return { kept: said.replace(LINE_AT_END, '') }
+        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && g.score < SLIP) return { kept: full.replace(LINE_AT_END, '') }
         if (!said && !had) return 'nothing' as const
         if (turn.length === 1) return record(item, g, wasPrompted)
         const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), wasPrompted))
         return parts.reduce((a, b) => (b.grade.score < a.grade.score ? b : a))
       }
-      const giveUpAndPrompt = (kept = '') => launch(async r2 => {
+      const giveUpAndPrompt = (kept = had) => launch(async r2 => {
         at = here
-        set({ item, before: lineBefore(items, here), at: here, partial: '', reveal: wasPrompted ? view.reveal : 0 })
-        await giveLine(item, text, r2)
-        await scene(r2, true, kept)
+        carry = { id: item.id, text: kept }
+        set({ item, before: lineBefore(items, here), at: here, partial: '', target: turn.length > 1 ? text : undefined, reveal: shown })
+        await giveLine(item, text, r2, kept)
+        await scene(r2, true)
       })
 
       if (cfg.stopOnSlip || !deps.listener) {
         const out = settle(await hearThem(item, text, r))
         check(r)
-        if (out === 'line') return giveUpAndPrompt(had)
-        if (out === 'nothing') { if (nudge()) return; at--; prompted = wasPrompted; continue }
+        if (out === 'line') return giveUpAndPrompt()
+        if (out === 'nothing') { if (nudge(text)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
+        nudged = false
         if ('kept' in out) return giveUpAndPrompt(out.kept)
         if (cfg.stopOnSlip && out.grade.score < SLIP) { set({ last: out }); if (await feedback(r) === 'again') { at--; continue } }
         at = end
@@ -299,35 +337,37 @@ export function createSession(cfg: Config, deps: Deps): Session {
       // The scene moves on the moment they stop. Their marks catch up while the next line plays;
       // if it turns out they were asking for the line, the scene comes back to them.
       const moved = await new Promise<'on' | 'nothing' | 'stale'>((ok, no) => {
-        hearThem(item, text, r, () => ok('on')).then(said => {
-          if (r !== run && run !== r) return ok('stale')
+        let gone = false
+        const comeBack = (kept?: string) => { ok('stale'); if (view.phase !== 'finished') void steady(r).then(() => giveUpAndPrompt(kept), () => {}) }
+        hearThem(item, text, r, () => { gone = true; pending++; ok('on') }).finally(() => { if (gone) pending-- }).then(said => {
           const out = settle(said)
-          if (out === 'line') { giveUpAndPrompt(had); ok('stale') }
+          // They have pressed something since. What they said still counts.
+          if (r !== run) return ok('stale')
+          if (out === 'line') comeBack()
           else if (out === 'nothing') ok('nothing')
-          else if ('kept' in out) { giveUpAndPrompt(out.kept); ok('stale') }
+          else if ('kept' in out) comeBack(out.kept)
           else ok('on')
         }, e => {
-          if (e instanceof Stale) return ok('stale')
-          if (r !== run) return
+          if (e instanceof Stale || r !== run) return ok('stale')
           // One line that couldn't be checked shouldn't stop a run.
           if ((e as { audio?: Blob }).audio) { set({ notice: `${(e as Error).message} That line wasn’t marked.` }); ok('on') } else no(e)
         })
       })
       if (moved === 'stale') throw new Stale()
       check(r)
-      if (moved === 'nothing') { if (nudge()) return; at--; prompted = wasPrompted; continue }
+      if (moved === 'nothing') { if (nudge(text)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
+      nudged = false
       at = end
     }
     // Let the last line's marks arrive before showing the summary.
-    const last = [...items].reverse().find(mine)
-    if (mode !== 'listen' && deps.listener && last) for (let n = 0; n < 40 && !view.results.some(x => x.line.id === last.id); n++) { set({ phase: 'checking' }); await sleep(150); check(r) }
+    for (let n = 0; n < 60 && pending; n++) { set({ phase: 'checking' }); await sleep(150); check(r) }
     set({ phase: 'finished', at: items.length })
 
     /** First silence: show how it starts. Second: they've probably walked away. */
-    function nudge(): boolean {
-      if (nudged) { set({ phase: 'paused', notice: 'I stopped because I couldn’t hear you. Press play when you’re ready.' }); held = undefined; return true }
+    function nudge(text: string): boolean {
+      if (nudged) { walkedOff(); return true }
       nudged = keep = true
-      set({ reveal: Math.max(1, view.reveal) as 1 | 2, notice: 'I didn’t hear anything, so here’s how it starts.' })
+      set({ reveal: Math.max(1, view.reveal) as 1 | 2, given: { text: opening(text) }, notice: 'I didn’t hear anything, so here’s how it starts.' })
       return false
     }
   }
@@ -339,16 +379,18 @@ export function createSession(cfg: Config, deps: Deps): Session {
       const { scene: from, line } = queue[at], text = spoken(line)
       const cue = cueFor(from, line.id, me)
       if (!prompted) set({ item: line, before: cue.at(-1), at, total: queue.length, reveal: 0, partial: '' })
+      if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me).filter(isLine), true)
       if (!skipCue) for (const c of cue) {
-        set({ phase: 'playing', item: c, before: undefined })
-        await (isLine(c) ? perform(c, r, true) : settings.readDirections ? perform(c, r) : sleep(400))
-        check(r)
+        set({ phase: 'playing', item: c, before: undefined, cue: true })
+        await (isLine(c) ? perform(c, r, true) : settings.readDirections ? perform(c, r) : rest(400, r))
       }
       skipCue = false
-      set({ item: line, before: cue.at(-1) })
+      set({ item: line, before: cue.at(-1), cue: false })
       const said = await hearThem(line, text, r)
       check(r)
       const g = mark(text, said)
+      if (said) silences = 0
+      else if (++silences > 2) return walkedOff()
       if (!said || g.calledForLine) {
         await giveLine(line, text, r)
         skipCue = true; prompted = true; at--
@@ -356,36 +398,41 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       const out = record(line, g, prompted)
       prompted = false
-      if (g.score >= 95 && !out.prompted) { set({ phase: 'feedback' }); await sleep(900); check(r); continue }
-      if (await feedback(r) === 'again') { at--; continue }
+      const fine = g.score >= 95 && !out.prompted
+      if (await (fine ? flash(900, r) : feedback(r)) === 'again') { at--; continue }
+      if (fine) continue
       const n = tries.get(line.id) ?? 0
       if (n < 2) { tries.set(line.id, n + 1); queue.push(queue[at]) }
     }
     set({ phase: 'finished', at: queue.length })
   }
 
-  async function build(r: number) {
+  /** `told`: they have just been given this step's words, so it carries on from there and earns no credit. */
+  async function build(r: number, told = false) {
     for (; at < queue.length; at++, stepAt = 0) {
       const { scene: from, line } = queue[at]
       const steps = buildSteps(spoken(line)), cue = cueFor(from, line.id, me)
       for (; stepAt < steps.length; stepAt++) {
         const s = steps[stepAt], final = stepAt === steps.length - 1
-        set({ item: line, before: cue.at(-1), at, total: queue.length, target: s.text, fade: s.fade, reveal: 0, partial: '', step: { at: stepAt, total: steps.length, label: s.label } })
-        if (final) for (const c of cue) if (isLine(c)) { set({ phase: 'playing' }); await perform(c, r, true) }
-        let said = await hearThem(line, s.text, r)
-        check(r)
-        let g = mark(s.text, said), prompted = false
-        while (!said || g.calledForLine) {
-          prompted = true
-          await giveLine(line, s.text, r)
-          said = await hearThem(line, s.text, r)
+        if (!told) {
+          set({ item: line, before: cue.at(-1), at, total: queue.length, target: s.text, fade: s.fade, reveal: 0, partial: '', step: { at: stepAt, total: steps.length, label: s.label } })
+          if (final) for (const c of cue) if (isLine(c)) { set({ phase: 'playing' }); await perform(c, r, true) }
+        }
+        let prompted = told, g: Grade
+        told = false
+        for (;;) {
+          const said = await hearThem(line, s.text, r)
           check(r)
           g = mark(s.text, said)
+          if (said) silences = 0
+          else if (++silences > 2) return walkedOff()
+          if (said && !g.calledForLine) break
+          prompted = true
+          await giveLine(line, s.text, r)
         }
         if (final) record(line, g, prompted)
-        else set({ last: { line, grade: g, prompted } })
-        if (g.score >= 92) { set({ phase: 'feedback' }); await sleep(700); check(r) }
-        else if (await feedback(r) === 'again') stepAt--
+        else set({ last: { line, grade: g, prompted }, notice: undefined })
+        if (await (g.score >= 92 ? flash(700, r) : feedback(r)) === 'again') stepAt--
       }
     }
     set({ phase: 'finished', at: queue.length })
@@ -400,6 +447,12 @@ export function createSession(cfg: Config, deps: Deps): Session {
       if (mine(x)) { lines.push(x); end = j } else if (isLine(x)) break
     }
     return { lines, end }
+  }
+  /** Where the turn that i belongs to begins. */
+  function turnStart(i: number): number {
+    let start = i
+    for (let j = i - 1; j >= 0; j--) if (mine(items[j])) start = j; else if (isLine(items[j])) break
+    return start
   }
   /** Splits what was heard between consecutive speeches, at whichever word makes both come out best. */
   function shareOut(texts: string[], said: string): string[] {
@@ -416,6 +469,18 @@ export function createSession(cfg: Config, deps: Deps): Session {
   }
 
   const main = (r: number) => mode === 'cues' ? cues(r) : mode === 'build' ? build(r) : scene(r)
+  /** Two speeches of mine with only a beat between are one turn. */
+  const wholeTurns = !drill && mode !== 'listen' && !settings.readDirections
+  /** Ends the wait after feedback, along with any replay of the line: the microphone may be about to open. */
+  const reply = (how: 'again' | 'next') => {
+    if (!answer) return false
+    const a = answer
+    answer = undefined
+    hearing++
+    deps.player.stop()
+    a(how)
+    return true
+  }
   const current = () => drill ? queue[at]?.line : items[at]
 
   return {
@@ -424,27 +489,35 @@ export function createSession(cfg: Config, deps: Deps): Session {
     onLevel(f) { ears.add(f); return () => { ears.delete(f) } },
     start() { launch(main) },
     pause() {
-      if (view.phase === 'playing' || view.phase === 'loading') {
-        held = 'playing'
+      if (['paused', 'trouble', 'finished'].includes(view.phase) || (view.phase === 'feedback' && answer)) return
+      if (view.phase === 'playing' || view.phase === 'loading' || view.phase === 'feedback') {
+        let open = () => {}
+        gate = { wait: new Promise<void>(ok => { open = ok }), open: () => open() }
         deps.player.pause()
-        set({ phase: 'paused' })
-      } else if (view.phase !== 'finished' && view.phase !== 'feedback') { quiet(); set({ phase: 'paused' }) }
+      } else quiet()
+      set({ phase: 'paused' })
     },
     resume() {
-      if (held === 'playing') { held = undefined; deps.player.resume(); set({ phase: 'playing', notice: undefined }) }
-      else { set({ notice: undefined }); launch(main) }
+      set({ notice: undefined })
+      if (gate) { set({ phase: 'playing' }); deps.player.resume(); openGate() } else launch(main)
     },
     next() {
       set({ notice: undefined })
-      if (view.phase === 'feedback' && answer) { const a = answer; answer = undefined; return a('next') }
-      if (mode === 'build') { stepAt++; const line = queue[at]; if (line && stepAt >= buildSteps(spoken(line.line)).length) { at++; stepAt = 0 } } else at++
+      if (view.phase === 'feedback' && reply('next')) return
+      carry = { id: '', text: '' }
+      if (mode === 'build') { stepAt++; const line = queue[at]; if (line && stepAt >= buildSteps(spoken(line.line)).length) { at++; stepAt = 0 } }
+      else at = (wholeTurns && items[at] && mine(items[at]) ? turnFrom(at).end : at) + 1
       launch(main)
     },
     back() {
       set({ notice: undefined })
+      carry = { id: '', text: '' }
       if (mode === 'build' && stepAt > 0) stepAt--
       else if (drill) { at = Math.max(0, at - 1); stepAt = 0 }
-      else do at = Math.max(0, at - 1); while (at > 0 && !isLine(items[at]))
+      else {
+        do at = Math.max(0, at - 1); while (at > 0 && !isLine(items[at]))
+        if (wholeTurns && items[at] && mine(items[at])) at = turnStart(at)
+      }
       launch(main)
     },
     done() { deps.listener?.finish() },
@@ -455,24 +528,21 @@ export function createSession(cfg: Config, deps: Deps): Session {
       launch(async r => {
         await giveLine(line, text, r)
         if (mode === 'cues') await cues(r, true, true)
-        else if (mode === 'build') {
-          // Told once, then the same step again without credit for it.
-          await build(r)
-        } else await scene(r, true)
+        else if (mode === 'build') await build(r, true)
+        else await scene(r, true)
       })
     },
     again() {
-      if (answer) { const a = answer; answer = undefined; a('again') }
-      else launch(main)
+      if (!reply('again')) launch(main)
     },
     hear() {
       const line = view.last?.line ?? current()
       if (!line || !isLine(line)) return
       const text = mode === 'build' ? view.target ?? spoken(line) : spoken(line)
-      const r = run
+      const r = run, h = ++hearing
       deps.player.stop()
-      void (async () => { for (const p of clips([{ ...line, segs: [{ k: 'say', t: text }] }], true, false)) await sound(p, r) })().catch(() => {})
-      if (view.phase === 'feedback') set({ phase: 'feedback' })
+      const still = () => { check(r); if (h !== hearing) throw new Stale() }
+      void (async () => { for (const p of clips([{ ...line, segs: [{ k: 'say', t: text }] }], true, false)) await sound(p, r, still) })().catch(() => {})
     },
     typed(text) { const t = typedLine; typedLine = undefined; t?.(text) },
     setHelp(h) { if (mode !== 'offbook') { help = h; set({}) } },
@@ -481,6 +551,11 @@ export function createSession(cfg: Config, deps: Deps): Session {
 }
 
 const LINE_AT_END = /[\s,.?!…—-]+(line|line please|prompt)[.?!]*$/i
+/** What was still to come when they stopped. */
+function restOf(g: Grade): string {
+  const last = g.words.findLastIndex(w => w.s === 'ok' || w.s === 'close')
+  return g.words.slice(last + 1).map(w => w.t + (w.glue ? '' : ' ')).join('').trim()
+}
 /** Enough to set them going without handing over the whole thing. */
 export function opening(text: string): string {
   const words = text.split(' ')

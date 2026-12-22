@@ -4,7 +4,7 @@ import { isLine, spoken, type Play } from '../core/types'
 import { importFile } from '../store/backup'
 import { keepStorage, savePlay } from '../store/db'
 import { gel } from './gels'
-import { go, playPath, plural, useKeys } from './hooks'
+import { go, playPath, plural, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note } from './kit'
 import type { SavedRead, ScriptInput } from '../importer'
 
@@ -14,12 +14,15 @@ type Step =
   | { at: 'reading'; message: string; fraction: number; spent?: number }
   | { at: 'who'; play: Play; warnings: string[] }
 
-const importer = () => import('../importer')
+// The reader is fetched the first time it's needed, which fails offline or just after the app has been updated.
+const importer = () => import('../importer').catch(() => { throw new Error('The script reader didn’t load. Check your connection, reload the page and try again.') })
+/** A chosen script, kept while they go to Settings for a key. */
+let parked: Extract<Step, { at: 'how' }> | undefined
 /** Half-read scripts, so a dropped connection doesn't mean paying twice. */
 const HALF = 'offbook.halfread'
 
 export function Add() {
-  const [step, setStep] = useState<Step>({ at: 'choose' })
+  const [step, setStep] = useState<Step>(() => parked ?? { at: 'choose' })
   const [problem, setProblem] = useState('')
   const [pasting, setPasting] = useState(false)
   const [pasted, setPasted] = useState('')
@@ -27,7 +30,9 @@ export function Add() {
   const keys = useKeys()
   const stop = useRef<AbortController | undefined>(undefined)
   const picker = useRef<HTMLInputElement>(null)
-  useEffect(() => () => stop.current?.abort(), [])
+  const here = useRef(true)
+  useEffect(() => { here.current = true; parked = undefined; return () => { here.current = false; stop.current?.abort() } }, [])
+  useWakeLock(step.at === 'reading')
 
   async function take(file: File) {
     setProblem('')
@@ -36,6 +41,7 @@ export function Add() {
         setStep({ at: 'reading', message: 'Opening your play', fraction: .5 })
         const play = await importFile(file)
         void keepStorage()
+        if (!here.current) return
         return play.me ? go(playPath(play.id), true) : setStep({ at: 'who', play, warnings: [] })
       }
       setStep({ at: 'reading', message: 'Opening the script', fraction: .05 })
@@ -47,8 +53,11 @@ export function Add() {
     } catch (e) { setProblem((e as Error).message); setStep({ at: 'choose' }) }
   }
   async function takeText() {
-    const { estimateCost } = await importer()
-    setStep({ at: 'how', input: { text: pasted, name: 'Pasted script' }, name: 'Pasted script', hasText: true, cost: estimateCost({ chars: pasted.length }) })
+    setProblem('')
+    try {
+      const { estimateCost } = await importer()
+      setStep({ at: 'how', input: { text: pasted, name: 'Pasted script' }, name: 'Pasted script', hasText: true, cost: estimateCost({ chars: pasted.length }) })
+    } catch (e) { setProblem((e as Error).message) }
   }
 
   async function read(input: ScriptInput, how: 'claude' | 'quick') {
@@ -65,6 +74,8 @@ export function Add() {
         onProgress: p => setStep({ at: 'reading', message: p.message, fraction: p.fraction, spent: p.spent }),
         onChunk: s => { try { sessionStorage.setItem(HALF, JSON.stringify(s)) } catch { /* too big to keep; reading goes on */ } },
       })
+      // A quick read can't be stopped part-way, but its result can be dropped.
+      if (ctl.signal.aborted) return setStep(back)
       try { sessionStorage.removeItem(HALF) } catch { /* fine */ }
       await savePlay(play)
       void keepStorage()
@@ -72,7 +83,7 @@ export function Add() {
     } catch (e) {
       if (!ctl.signal.aborted) setProblem((e as Error).message)
       setStep(back)
-    }
+    } finally { stop.current = undefined }
   }
 
   return (
@@ -107,7 +118,7 @@ export function Add() {
               <h2>Have Claude read it</h2>
               <p>Claude Opus 5.6 goes through every page. It sorts lines from directions, works out what each character sounds like, and splits long acts into sections you can rehearse. Best for scans.</p>
               <p className="muted">About ${step.cost.toFixed(2)} on your Anthropic account. A full play takes several minutes.</p>
-              {keys.anthropic ? <Btn kind="main" onClick={() => void read(step.input, 'claude')}>Read it with Claude</Btn> : <p><a href="#/settings">Add your Anthropic key</a> to use this.</p>}
+              {keys.anthropic ? <Btn kind="main" onClick={() => void read(step.input, 'claude')}>Read it with Claude</Btn> : <p><a href="#/settings" onClick={() => { parked = step }}>Add your Anthropic key</a> to use this.</p>}
             </article>
             <article>
               <h2>Quick read</h2>
@@ -128,7 +139,7 @@ export function Add() {
         </section>
       )}
 
-      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={async id => { await savePlay({ ...step.play, me: id, updatedAt: Date.now() }); go(playPath(step.play.id), true) }} />}
+      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={id => { savePlay({ ...step.play, me: id, updatedAt: Date.now() }).then(() => go(playPath(step.play.id), true), () => setProblem('That couldn’t be saved. This device may be out of room.')) }} />}
     </div>
   )
 }

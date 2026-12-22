@@ -21,7 +21,10 @@ export type TextLine = {
   style?: string
   /** Opening words set in a different face from the rest, as when **Jack** starts his line in bold. */
   lead?: string
+  leadItalic?: boolean
   centred?: boolean
+  /** Stretches of print with a wide space between them, as when two people speak side by side. */
+  cells?: { x: number; t: string }[]
 }
 
 export type Source = {
@@ -119,7 +122,8 @@ export function textLines(text: string): TextLine[] {
     const t = line.trim().replace(/ {3,}/g, '\t').replace(/^([\p{Lu}\d][\p{Lu}\d.'’ -]*[\p{Lu}\d.]) {2,}(?=\S)/u, '$1\t')
     const marked = unmark(t)
     if (!marked.text) { gap = true; continue }
-    out.push({ ...marked, page, x: lead * 6, right: lead * 6 + marked.text.length * 6, gap })
+    const cells = [...line.replace(/\t/g, '    ').matchAll(/\S+(?: {1,2}\S+)*/g)].map(m => ({ x: m.index * 6, t: m[0] }))
+    out.push({ ...marked, page, x: lead * 6, right: lead * 6 + marked.text.length * 6, gap, ...(cells.length > 1 && { cells }) })
     gap = false
     onPage++
   }
@@ -204,7 +208,7 @@ function docxLines(doc: Node): TextLine[] {
         x: (Number(n.indent?.start ?? 0) + Number(n.indent?.firstLine ?? 0)) / 20 || 0,
         italic: solid.length > 0 && solid.every(r => r.i),
         bold: solid.length > 0 && solid.every(r => r.b),
-        lead: leadOf(solid.map(r => ({ t: r.t, face: `${r.i}${r.b}` }))),
+        ...withLead(solid.map(r => ({ t: r.t, face: `${r.i}${r.b}`, italic: r.i, bold: r.b }))),
         centred: n.alignment === 'center' || undefined,
         style: n.styleName ?? undefined,
       })
@@ -248,7 +252,8 @@ async function openPdf(bytes: Uint8Array) {
   const lib = await loadPdfjs()
   try {
     // pdf.js takes ownership of the buffer it is given, so hand it a copy.
-    return await lib.getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+    // Without the extra properties it keeps font names to itself, and with them which print is italic.
+    return await lib.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true }).promise
   } catch (cause) {
     if ((cause as Error)?.name === 'PasswordException')
       throw new ScriptError('password', 'That PDF has a password. Open it, save or print a copy without the password, then add that copy.', { cause })
@@ -267,7 +272,7 @@ async function pdfSource(name: string, bytes: Uint8Array): Promise<Source> {
     const pages = doc.numPages
     if (!pages) throw new ScriptError('empty', 'That PDF has no pages.')
     const shape = await pdfShape(bytes, pages)
-    const lines: TextLine[] = []
+    const print: Run[][] = []
     for (let n = 1; n <= pages; n++) {
       const page = await doc.getPage(n)
       const content = await page.getTextContent()
@@ -278,22 +283,28 @@ async function pdfSource(name: string, bytes: Uint8Array): Promise<Source> {
         try {
           await page.getOperatorList()
           for (const id of new Set(items.map(i => i.fontName)))
-            if (page.commonObjs.has(id)) fonts.set(id, String((page.commonObjs.get(id) as { name?: string })?.name ?? ''))
+            if (page.commonObjs.has(id)) fonts.set(id, faceOf(page.commonObjs.get(id)))
         } catch { /* italics are only a hint */ }
       }
-      lines.push(...pageLines(items.map(i => ({
+      print.push(items.map(i => ({
         t: i.str, x: i.transform[4], y: i.transform[5], w: i.width,
         // OCR layers stretch glyphs sideways, so trust the height.
-        h: i.height || Math.abs(i.transform[3]) || 10, font: fonts.get(i.fontName) ?? '',
-      })), n))
+        h: i.height || Math.abs(i.transform[3]) || 10, // Where a font has no italic of its own, the letters are simply slanted.
+        font: `${fonts.get(i.fontName) ?? ''}${!shape.scanned && Math.abs(i.transform[1]) < 0.01 && Math.abs(i.transform[2]) > Math.abs(i.transform[3]) * 0.1 ? ' italic' : ''}`,
+      })))
       page.cleanup()
     }
+    const usual = usualLeading(print)
+    const lines = print.flatMap((runs, n) => pageLines(runs, n + 1, usual))
     const words = lines.reduce((n, l) => n + l.text.split(/\s+/).length, 0)
     return { kind: 'pdf', name, bytes, pages, paged: true, lines, scanned: shape.scanned, locked: shape.locked, hasText: words / pages > (shape.scanned ? 25 : 3) }
   } finally {
     await doc.loadingTask.destroy()
   }
 }
+
+const faceOf = (f: { name?: string; bold?: boolean; black?: boolean; italic?: boolean } | undefined) =>
+  `${f?.name ?? ''}${f?.bold || f?.black ? ' bold' : ''}${f?.italic ? ' italic' : ''}`
 
 /** Are the pages pictures, and can they be copied out? */
 async function pdfShape(bytes: Uint8Array, pages: number): Promise<{ scanned: boolean; locked: boolean }> {
@@ -319,16 +330,29 @@ async function pdfShape(bytes: Uint8Array, pages: number): Promise<{ scanned: bo
   }
 }
 
-function leadOf(runs: { t: string; face: string }[]): string | undefined {
+function leadOf(runs: { t: string; face: string; italic?: boolean; bold?: boolean }[]): string | undefined {
   const end = runs.findIndex(r => r.face !== runs[0].face)
-  if (end <= 0) return undefined
+  // "(singing) One for the baker" and "Hm. (She writes.)" change face too, but the change is the direction's.
+  if (end <= 0 || /^\s*[([]/.test(runs[0].t) || /^\s*[([]/.test(runs[end].t) || (!runs[0].bold && !runs[0].italic && runs[end].italic)) return undefined
   const text = runs.slice(0, end).map(r => r.t).join('').replace(/\s+/g, ' ').trim()
   return text.length <= 40 ? text : undefined
 }
 
+function usualLeading(pages: Run[][]): number | undefined {
+  const drops = pages.flatMap(runs => {
+    const ys = [...new Set(runs.map(r => Math.round(r.y)))].sort((a, b) => b - a)
+    return ys.length < 10 ? [] : ys.slice(1).map((y, i) => ys[i] - y).filter(d => d > 4)
+  }).sort((a, b) => a - b)
+  return drops[Math.floor(drops.length * 0.35)]
+}
+
+const ITALIC = /italic|oblique|slanted|-It\b/i, BOLD = /bold|black|heavy/i
+const withLead = (runs: Parameters<typeof leadOf>[0]) => { const lead = leadOf(runs); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }) } : {} }
+
 type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
 
-export function pageLines(runs: Run[], page: number): TextLine[] {
+/** `usual` is the distance between lines elsewhere, for pages with too few lines to measure. */
+export function pageLines(runs: Run[], page: number, usual?: number): TextLine[] {
   if (!runs.length) return []
   const rows: Run[][] = []
   for (const r of runs) {
@@ -351,26 +375,33 @@ export function pageLines(runs: Run[], page: number): TextLine[] {
     ordered = merged.map(m => m.sort((a, b) => a.x - b.x))
   }
   const drops = ordered.slice(1).map((r, i) => y(ordered[i]) - y(r)).filter(d => d > 0).sort((a, b) => a - b)
-  const leading = drops[Math.floor(drops.length * 0.35)] ?? 12
+  const leading = (drops.length < 10 ? usual : undefined) ?? drops[Math.floor(drops.length * 0.35)] ?? 12
   return ordered.map((row, i): TextLine => {
     let text = ''
+    const cells: { x: number; t: string }[] = []
     row.forEach((r, k) => {
       if (k) {
         const prev = row[k - 1], space = r.x - (prev.x + prev.w)
-        text += space > r.h * 1.8 ? '\t' : space > r.h * 0.12 && !text.endsWith(' ') ? ' ' : ''
-      }
+        const between = space > r.h * 1.8 ? '\t' : space > r.h * 0.12 && !text.endsWith(' ') ? ' ' : ''
+        text += between
+        // After a long name the tab may leave no room at all: "ROSS" and "The king" touch, but were set apart.
+        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ ]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t)
+        if (space > r.h * 0.9 || labelled) cells.push({ x: r.x, t: r.t })
+        else cells.at(-1)!.t += between + r.t
+      } else cells.push({ x: r.x, t: r.t })
       text += r.t
     })
     const last = row.at(-1)!
     const drop = i ? y(ordered[i - 1]) - y(row) : Infinity
-    const solid = row.filter(r => /\p{L}/u.test(r.t))
+    const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
     const every = (re: RegExp) => solid.length > 0 && solid.every(r => re.test(r.font))
     return {
       text: text.replace(/ *\t[ \t]*/g, '\t').replace(/ {2,}/g, ' ').trim(),
       page, x: row[0].x, right: last.x + last.w,
       gap: drop > leading * 1.22 || drop < 0,
-      italic: every(/italic|oblique|slanted|-It\b/i), bold: every(/bold|black|heavy/i),
-      lead: leadOf(solid.map(r => ({ t: r.t, face: r.font }))),
+      italic: every(ITALIC), bold: every(BOLD),
+      ...withLead(solid.map(r => ({ t: r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) }))),
+      ...(cells.length > 1 && { cells }),
     }
   }).filter(l => l.text)
 }

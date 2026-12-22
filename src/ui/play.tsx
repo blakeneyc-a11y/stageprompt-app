@@ -4,7 +4,7 @@ import { isLine, spoken, uid, type Item, type LineItem, type Play, type Scene } 
 import { Who } from './add'
 import { gel, PLAIN } from './gels'
 import { go, playPath, plural, usePlay, type Loaded } from './hooks'
-import { Bar, Btn, Icon, IconBtn, Note, Sheet } from './kit'
+import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet } from './kit'
 import { overall } from './library'
 import { StartDrill } from './scene'
 import { Cast, useCasting } from './voices'
@@ -37,9 +37,10 @@ export function PlayPage({ id, tab }: { id: string; tab: string }) {
         </div>
       </div>
       <nav className="tabs" aria-label="Play">
-        {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name}{k === 'script' && flags > 0 && <span className="count" aria-label={`${flags} to check`}>{flags}</span>}</a>)}
+        {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
       </nav>
       {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
+      {casting.problem && tab !== 'cast' && <Note kind="warn">{casting.problem}</Note>}
       {tab === 'speeches' ? <Speeches {...data} /> : tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script {...data} update={update} /> : <Sections {...data} />}
       {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={c => { void update(p => ({ ...p, me: c })); setSwap(false) }} /></Sheet>}
     </div>
@@ -54,7 +55,7 @@ function Sections({ play, progress }: Loaded) {
   const mine = rows.filter(r => r.t.lines), hidden = rows.length - mine.length
   const weak = useMemo(() => {
     const lines = staged.scenes.flatMap(s => myLines(s, play.me).map(line => ({ scene: s, line }))).filter(x => progress.get(x.line.id)?.attempts.length)
-    const due = lines.filter(x => status(progress.get(x.line.id)) !== 'solid' || progress.get(x.line.id)!.due <= Date.now())
+    const due = lines.filter(x => status(progress.get(x.line.id)) === 'shaky' || progress.get(x.line.id)!.due <= Date.now())
     const pick = new Set(pickCues(due.map(x => x.line), progress, Date.now(), 12).map(l => l.id))
     return due.filter(x => pick.has(x.line.id))
   }, [staged, progress])
@@ -106,23 +107,21 @@ function Speeches({ play, progress }: Loaded) {
 }
 
 function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => Play) => Promise<void> }) {
-  const [only, setOnly] = useState<'all' | 'mine' | 'flags'>('all')
-  const [edit, setEdit] = useState<{ scene: Scene; item: Item }>()
+  const [want, setOnly] = useState<'all' | 'mine' | 'flags'>('all')
+  const [edit, setEdit] = useState<{ scene: Scene; item: Item; after?: string }>()
   const [find, setFind] = useState('')
   const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
+  // Once the last one is dealt with there is nothing left to filter by.
+  const only = want === 'flags' && !flags ? 'all' : want
   const words = find.trim().toLowerCase()
   const text = (i: Item) => (isLine(i) ? i.segs.map(s => s.t).join(' ') : i.text)
-  const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag : isLine(i) && i.who.includes(play.me!))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
+  const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag && !i.cut : isLine(i) && i.who.includes(play.me!))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
   const name = (id: string) => play.characters.find(c => c.id === id)
   return (
     <section className="script">
       <div className="tools">
         <input type="search" placeholder="Find in the script" aria-label="Find in the script" value={find} onChange={e => setFind(e.target.value)} />
-        <div className="seg" role="radiogroup" aria-label="Show">
-          <button type="button" role="radio" aria-checked={only === 'all'} onClick={() => setOnly('all')}>Everything</button>
-          <button type="button" role="radio" aria-checked={only === 'mine'} onClick={() => setOnly('mine')}>My lines</button>
-          {flags > 0 && <button type="button" role="radio" aria-checked={only === 'flags'} onClick={() => setOnly('flags')}>To check ({flags})</button>}
-        </div>
+        <Segmented label="Show" value={only} onChange={setOnly} options={[{ v: 'all', t: 'Everything' }, { v: 'mine', t: 'My lines' }, ...(flags ? [{ v: 'flags' as const, t: `To check (${flags})` }] : [])]} />
       </div>
       <p className="muted small">Tap any line to change it, cut it, or fix who says it. Handy when the director’s copy differs from this one.</p>
       {play.scenes.map(s => {
@@ -144,7 +143,9 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
           </div>
         )
       })}
-      {edit && <Editor key={edit.item.id} play={play} {...edit} onClose={() => setEdit(undefined)} update={update} />}
+      {!play.scenes.some(s => s.items.some(show)) && <p>{words ? 'Nothing in the script matches that.' : 'Nothing to show.'}</p>}
+      {edit && <Editor key={edit.item.id} play={play} {...edit} onClose={() => setEdit(undefined)} update={update}
+        onAdd={(who, page) => setEdit({ scene: edit.scene, after: edit.item.id, item: { id: uid(), kind: 'line', who: [who], segs: [], page } })} />}
     </section>
   )
 }
@@ -153,29 +154,41 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
 const toText = (l: LineItem) => l.segs.map(s => (s.k === 'dir' ? `[${s.t.replace(/^\s*[([]|[)\]]\s*$/g, '')}]` : s.t)).join(' ')
 export const toSegs = (t: string): LineItem['segs'] => t.split(/(\[[^\]]*\])/).map(x => x.trim()).filter(Boolean).map(x => (/^\[.*\]$/s.test(x) ? { k: 'dir' as const, t: `(${x.slice(1, -1).trim()})` } : { k: 'say' as const, t: x }))
 
-function Editor({ play, scene, item, onClose, update }: { play: Play; scene: Scene; item: Item; onClose: () => void; update: (f: (p: Play) => Play) => Promise<void> }) {
+/** `after` is set when the line is a new one, to go in below that item. Nothing is added until it's saved. */
+function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Play; scene: Scene; item: Item; after?: string; onClose: () => void; onAdd: (who: string, page?: number) => void; update: (f: (p: Play) => Play) => Promise<void> }) {
   const [text, setText] = useState(isLine(item) ? toText(item) : item.text)
   const [who, setWho] = useState(isLine(item) ? item.who[0] : '')
-  const change = (f: (items: Item[]) => Item[]) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) })).then(onClose)
+  const [problem, setProblem] = useState('')
+  const change = (f: (items: Item[]) => Item[], then = onClose) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) }))
+    .then(then, () => setProblem('That couldn’t be saved. This device may be out of room.'))
   const swap = (next: Partial<Item>) => change(items => items.map(i => (i.id === item.id ? { ...i, ...next, flag: undefined } as Item : i)))
+  const same = isLine(item) && text.trim() === toText(item)
+  const edited = (i: Item): Item => {
+    const t = text.trim(), base = { id: i.id, page: i.page, cut: i.cut }
+    return who ? { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t) } : { ...base, kind: 'dir', text: t }
+  }
   const save = () => {
-    const t = text.trim()
-    if (!t) return swap({ cut: true })
-    if (!who) return change(items => items.map(i => (i.id === item.id ? { id: i.id, page: i.page, cut: i.cut, kind: 'dir', text: t } : i)))
-    const same = isLine(item) && t === toText(item)
-    return change(items => items.map(i => (i.id === item.id ? { id: i.id, page: i.page, cut: i.cut, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: same ? item.segs : toSegs(t) } : i)))
+    if (after) return text.trim() ? change(items => items.flatMap(i => (i.id === after ? [i, edited(item)] : [i]))) : onClose()
+    if (!text.trim()) return swap({ cut: true })
+    return change(items => items.map(i => (i.id === item.id ? edited(i) : i)))
+  }
+  const addAfter = () => {
+    const next = () => onAdd(who || play.me!, item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
+    // Whatever they had already changed here is kept.
+    return untouched || !text.trim() ? next() : change(items => items.map(i => (i.id === item.id ? edited(i) : i)), next)
   }
   return (
-    <Sheet title={isLine(item) ? 'Edit this line' : 'Edit this direction'} onClose={onClose}>
+    <Sheet title={after ? 'Add a line' : isLine(item) ? 'Edit this line' : 'Edit this direction'} onClose={onClose}>
+      {problem && <Note kind="warn">{problem}</Note>}
       {item.flag && <Note><b>Check this:</b> {item.flag}</Note>}
-      {!!item.page && <p className="muted small">Page {item.page} of the file.</p>}
+      {!!item.page && !after && <p className="muted small">Page {item.page} of the file.</p>}
       <label className="field"><span>Who says it</span><select value={who} onChange={e => setWho(e.target.value)}>{play.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">Nobody: it’s a stage direction</option></select></label>
       <label className="field"><span>{who ? 'The words. Put directions in [square brackets].' : 'The direction'}</span><textarea rows={Math.min(12, 3 + Math.ceil(countWords(text) / 9))} value={text} onChange={e => setText(e.target.value)} /></label>
       <div className="row">
         <Btn kind="main" onClick={() => void save()}>Save</Btn>
         {item.flag && <Btn onClick={() => void swap({})}>It’s right as it is</Btn>}
-        <Btn onClick={() => void swap({ cut: !item.cut })}>{item.cut ? 'Put it back' : 'Cut it'}</Btn>
-        <Btn icon="plus" onClick={() => void change(items => items.flatMap(i => (i.id === item.id ? [i, { id: uid(), kind: 'line' as const, who: [who || play.me!], segs: [{ k: 'say' as const, t: 'New line' }], page: i.page }] : [i])))}>Add a line after</Btn>
+        {!after && <Btn onClick={() => void swap({ cut: !item.cut })}>{item.cut ? 'Put it back' : 'Cut it'}</Btn>}
+        {!after && <Btn icon="plus" onClick={() => void addAfter()}>Add a line after</Btn>}
       </div>
     </Sheet>
   )

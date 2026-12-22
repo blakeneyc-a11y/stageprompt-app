@@ -46,7 +46,7 @@ export function joinText(a: string, b: string): string {
   if (!a) return b
   if (!b) return a
   if (/\p{L}[-\u00ad\u00ac]$/u.test(a) && /^\p{Ll}/u.test(b)) return a.slice(0, -1) + b
-  if (/[—–]$/.test(a) && /^\p{Ll}/u.test(b)) return a + b
+  if ((/[—–]$/.test(a) && /^\p{Ll}/u.test(b)) || (/\p{L}$/u.test(a) && /^[—–]\p{L}/u.test(b))) return a + b
   return `${a.replace(/\s+$/, '')} ${b.replace(/^\s+/, '')}`
 }
 
@@ -61,6 +61,10 @@ export function tidySegs(segs: Seg[]): Seg[] {
   }
   return out
 }
+
+/** A line printed as "…" or "?" is somebody saying nothing. It keeps its place, but there are no words to learn. */
+const silent = (segs: Seg[]): Seg[] =>
+  segs.some(s => s.k === 'say' && /[\p{L}\p{N}]/u.test(s.t)) ? segs : segs.map(s => ({ ...s, k: 'dir' }))
 
 /** Chunk outputs, in order, become one list. `from`/`to` are the pages each chunk answers for. */
 export function mergeChunks(chunks: { from: number; to: number; items: RawItem[] }[]): RawItem[] {
@@ -173,7 +177,7 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
     if (group !== 'all') recent = [...recent.filter(i => !who.includes(i)), ...who]
     const guess = said.some(s => s.guess) ? `The script prints “${raw.speakers.join(', ')}” here.` : undefined
     const flag = raw.unsure ?? guess
-    const item: LineItem = { id, kind: 'line', who: [], segs: tidySegs(raw.segs), ...page, ...(flag && { flag }) }
+    const item: LineItem = { id, kind: 'line', who: [], segs: silent(tidySegs(raw.segs)), ...page, ...(flag && { flag }) }
     block.push({ item, group, except: said.flatMap(s => s.except ?? []), who })
     scenes.at(-1)!.items.push(item)
   })
@@ -233,8 +237,10 @@ export const slug = (s: string) =>
 /** "ACT ONE" → "Act One", leaving a heading that already has lower case alone. */
 export function headingCase(s: string): string {
   const t = s.replace(/\s+/g, ' ').replace(/[.:\s]+$/, '').trim()
-  if (!/\p{Ll}/u.test(t)) return displayName(t)
-  return t.replace(/^(?:(?:ACT|SCENE|PART|PROLOGUE|EPILOGUE|THE|FIRST|SECOND|THIRD|FOURTH|FIFTH)\b\s*)+/, m => displayName(m) + ' ').replace(/ {2,}/g, ' ')
+  if (!/\p{Ll}/u.test(t)) return displayName(t).replace(/([.:–—]\s+)(\p{Ll})/gu, (_, a: string, b: string) => a + b.toUpperCase())
+  // "Scene ONE: The Square" and "ACT TWO: The Garden": only the heading's own words are evened out.
+  const own = /^\P{L}*(?:THE\s+)?(?:(?:ACT|SCENE|PART|EPISODE|PROLOGUE|EPILOGUE|INTERLUDE|TABLEAU|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|LAST)\b\s*)+(?:\p{L}+(?:-\p{L}+)?(?=\s*(?:$|[.:,;(–—-])))?/iu.exec(t)?.[0]
+  return own ? own.split(' ').map(w => (/^[IVXL]+$/.test(w) ? w : displayName(w))).join(' ') + t.slice(own.length) : t
 }
 const shortHeading = (s: string) => /^((?:act\s+\S+,?\s*)?(?:scene|sc\.?)\s+[\w]+)\b/i.exec(s)?.[1] ?? s
 

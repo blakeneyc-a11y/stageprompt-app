@@ -6,7 +6,7 @@ import type { TextLine } from './files'
 export const MODEL = 'claude-opus-5-6'
 export const BETAS: Anthropic.Beta.AnthropicBeta[] = ['server-side-fallback-2026-07-01']
 /** Bump when a prompt or schema changes, so half-finished readings made with the old one aren't mixed in. */
-export const PROMPT_VERSION = 1
+export const PROMPT_VERSION = 2
 
 export type Request = Anthropic.Beta.MessageCreateParamsNonStreaming
 type Json = Record<string, unknown>
@@ -54,7 +54,7 @@ export function renderText(lines: TextLine[]): string {
       out.push('', `[[page ${page}]]`)
     } else if (l.gap) out.push('')
     const mark = l.italic ? '_' : l.bold ? '**' : ''
-    const body = !mark && l.lead && l.text.startsWith(l.lead) ? `**${l.lead}**${l.text.slice(l.lead.length)}` : `${mark}${l.text}${mark}`
+    const body = !mark && l.lead && l.text.startsWith(l.lead) ? `${l.leadItalic ? '_' : '**'}${l.lead}${l.leadItalic ? '_' : '**'}${l.text.slice(l.lead.length)}` : `${mark}${l.text}${mark}`
     out.push(' '.repeat(Math.min(40, Math.max(0, Math.round((l.x - left) / 6)))) + body)
   }
   return out.join('\n').trim()
@@ -113,7 +113,7 @@ Survey this script before it is typed up and cast. Others will transcribe it in 
 
 Page range. Find where the play begins and ends. The opening stage direction belongs to the play. Title pages, copyright, casts of past productions, introductions, contents and advertisements do not. ${sampled ? 'Some pages are missing here, so if you can’t tell exactly, choose the wider range.' : 'If you can’t tell exactly, choose the wider range.'}
 
-Characters. List each person once, however many ways the script prints their name, and put every printed form in aliases. A character who takes on a new name part-way through is still one entry. Two people who only share a surname or a job are two entries. If the script is a single speech with no names, list one character, named from the script or “Speaker”. Leave out headings that mean a group (“ALL”, “BOTH”), names of actors, and people who are mentioned but never speak. ${sampled ? 'Characters who only appear on pages you can’t see will be picked up later, so don’t guess at them.' : ''}
+Characters. List each person once, however many ways the script prints their name, and put every printed form in aliases. A character who takes on a new name part-way through is still one entry. Two people who only share a surname or a job are two entries. If the script is a single speech with no names, list one character, named from the script or “Speaker”. A crowd that is given lines under a name of its own (“WOMEN”, “CHILDREN”, “TOWNSFOLK”) is one entry too. Leave out headings that only gather up the others (“ALL”, “BOTH”), names of actors, and people who are mentioned but never speak. ${sampled ? 'Characters who only appear on pages you can’t see will be picked up later, so don’t guess at them.' : ''}
 
 Voices. A real voice will be cast for each character from your notes, and the actor will hear it for weeks, so work it out from the script rather than from habit. Look first at what the playwright says outright: the character list, the first direction that introduces them, pronouns and ages in directions. Then listen to how they talk: long or short sentences, formal or loose, who they give way to, what they joke about. Judge gender from pronouns, titles and how others address them; a first name alone is weak evidence, so say so if that is all there is. Take the accent from the setting and the author’s own notes when a character’s origin isn’t stated: people in a small Canadian town sound Canadian. Give someone who comes from elsewhere their own accent. If two characters are alike on paper, choose traits that keep their voices apart, because they will be heard in the same scene.
 
@@ -185,7 +185,7 @@ ${cast}
 
 Exact words. Copy what is printed, word for word. Keep the author’s spelling, punctuation, capitals, dashes, repetitions, broken-off words, slang, dialect and grammar, even where they look like mistakes. Never correct, modernise, shorten, summarise or skip. Rejoin a word that is hyphenated only because the printed line ran out (“every-” / “thing” is “everything”), and keep hyphens that belong to the word. Run prose lines together. In verse and song lyrics keep the line breaks, as \\n.${i.scanned ? ' These pages were scanned, so read the shapes with care. Where a letter is smudged, give the word the sentence needs; if two readings are possible, choose one and say so in unsure.' : ''}
 
-Speeches. One item for each time a character starts to speak. Use the names in the list above, and give a name exactly as printed if it isn’t there. Put a direction that sits inside a speech, such as “(Reading)” or “[He laughs]”, in its own direction part, brackets kept, where it falls. Words set in italics for emphasis are still spoken.
+Speeches. One item for each time a character starts to speak. Use the names in the list above, and give a name exactly as printed if it isn’t there. Put a direction that sits inside a speech, such as “(Reading)” or “[He laughs]”, in its own direction part, brackets kept, where it falls. Words set in italics for emphasis are still spoken. When two people’s speeches are printed side by side, give each its own item, left before right, reading down each column rather than across. Keep a slash that marks an overlap. If a name stands over nothing but “…”, that is a line too: the character says nothing.
 
 Stage directions. A direction set on its own line or in its own paragraph is a direction item, including settings at the top of a scene. Decide by how this script sets directions, not by whether the words could be said aloud. When a speech is interrupted by such a direction and then goes on, the rest is a new line item for the same speaker.
 

@@ -15,15 +15,21 @@ export function overall(play: Play, progress: Map<string, LineProgress>) {
   return { lines, solid, pct: lines ? sum / lines : 0 }
 }
 
-export async function saveFile(name: string, blob: Blob) {
+/** 'tap' when the phone wants a fresh tap first: packing took longer than it remembers the last one. */
+export async function saveFile(name: string, blob: Blob): Promise<'done' | 'tap'> {
   const file = new File([blob], name, { type: blob.type })
   // On a phone the share sheet reaches AirDrop and Files; a plain download is easy to lose there.
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+    try { await navigator.share({ files: [file] }); return 'done' } catch (e) {
+      const why = (e as Error).name
+      if (why === 'AbortError') return 'done'
+      if (why === 'NotAllowedError') return 'tap'
+    }
   }
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name })
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
+  return 'done'
 }
 
 export function Library() {
@@ -80,26 +86,31 @@ export function Library() {
 
 function PlayMenu({ play, onClose }: { play: Play; onClose: () => void }) {
   const [sure, setSure] = useState(false)
-  const [busy, setBusy] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [ready, setReady] = useState<{ name: string; blob: Blob }>()
   const out = async (withAudio: boolean) => {
-    setBusy('Packing it up…')
-    try { const f = await exportPlay(play.id, { withAudio }); await saveFile(f.name, f.blob); setBusy('') } catch (e) { setBusy((e as Error).message) }
+    setBusy(true); setProblem(''); setReady(undefined)
+    try { const f = await exportPlay(play.id, { withAudio }); if (await saveFile(f.name, f.blob) === 'tap') setReady(f) } catch (e) { setProblem((e as Error).message) }
+    setBusy(false)
   }
   const lines = play.scenes.reduce((n, s) => n + s.items.filter(isLine).length, 0)
   return (
     <Sheet title={play.title} onClose={onClose}>
-      <p className="muted">{plural(lines, 'line')}, {plural(play.characters.length, 'character')}. Last used {ago(play.updatedAt)}.</p>
+      <p className="muted">{plural(lines, 'line')}, {plural(play.characters.length, 'character')}. Last changed {ago(play.updatedAt)}.</p>
       <h3>Use it on another device</h3>
       <p>Save a file here, move it across (AirDrop works), then choose <b>Add a script</b> there. Your progress goes too.</p>
       <div className="row">
-        <Btn onClick={() => out(true)}>Save with voices</Btn>
-        <Btn onClick={() => out(false)}>Save without voices</Btn>
+        <Btn disabled={busy} onClick={() => void out(true)}>Save with voices</Btn>
+        <Btn disabled={busy} onClick={() => void out(false)}>Save without voices</Btn>
       </div>
       <p className="muted small">With voices, the other device won’t spend ElevenLabs credits on lines you already have.</p>
-      {busy && <Note>{busy}</Note>}
+      {busy && <Note>Packing it up…</Note>}
+      {ready && <Btn kind="main" onClick={() => { void saveFile(ready.name, ready.blob).then(r => { if (r === 'done') setReady(undefined) }) }}>It’s packed. Choose where to put it</Btn>}
+      {problem && <Note kind="warn">{problem}</Note>}
       <h3>Remove it</h3>
       {sure
-        ? <><p>This deletes the script, your progress and its voices from this device. It can’t be undone.</p><div className="row"><Btn kind="danger" onClick={async () => { await deletePlay(play.id); onClose() }}>Delete for good</Btn><Btn onClick={() => setSure(false)}>Keep it</Btn></div></>
+        ? <><p>This deletes the script, your progress and its voices from this device. It can’t be undone.</p><div className="row"><Btn kind="danger" onClick={() => { deletePlay(play.id).then(onClose, () => setProblem('That couldn’t be deleted. Close the app’s other tabs and try again.')) }}>Delete for good</Btn><Btn onClick={() => setSure(false)}>Keep it</Btn></div></>
         : <Btn onClick={() => setSure(true)}>Delete from this device…</Btn>}
     </Sheet>
   )

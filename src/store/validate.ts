@@ -17,7 +17,12 @@ const list = (v: unknown, max: number, where: string): unknown[] => {
 }
 const text = (v: unknown, max: number, where: string): string =>
   typeof v !== 'string' ? damaged(`${where} should be text`) : v.length > max ? damaged(`${where} is far too long`) : v
-const id = (v: unknown, where: string): string => text(v, 200, where).length ? v as string : damaged(`${where} is empty`)
+const id = (v: unknown, where: string): string => {
+  if (!text(v, 200, where).length) damaged(`${where} is empty`)
+  // Ids go into page addresses, and half a surrogate pair would throw there on every visit.
+  try { encodeURIComponent(v as string) } catch { damaged(`${where} is garbled`) }
+  return v as string
+}
 const num = (v: unknown, lo: number, hi: number, where: string): number =>
   typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : damaged(`${where} is not a sensible number`)
 const oneOf = <T extends string>(v: unknown, ok: readonly T[], where: string): T => ok.includes(v as T) ? v as T : damaged(`${where} is not something this app knows`)

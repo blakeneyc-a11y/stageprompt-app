@@ -222,6 +222,8 @@ export type BuyResult = {
 export type LineAudio = {
   /** The clip, from this device or freshly made. Jumps the queue ahead of anything being saved up. */
   ensure(item: PlanItem): Promise<Blob>
+  /** The clip if it is already here. Never asks for one. */
+  saved(item: PlanItem): Promise<Blob | undefined>
   /** Quietly readies the next few clips. Never throws. */
   prefetch(items: PlanItem[], ahead?: number): Promise<void>
   buyAll(plan: PlanItem[], onProgress?: (p: BuyProgress) => void, signal?: AbortSignal): Promise<BuyResult>
@@ -265,6 +267,7 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
 
   return {
     ensure: item => get(item, true),
+    saved: item => cached(item.key),
 
     async prefetch(items, ahead = 4) {
       const next = distinct(items.slice(0, ahead)).filter(i => i.voice)

@@ -1,0 +1,186 @@
+/** The awkward moments: pauses, second thoughts, slow answers and silence. */
+import { expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, type LineItem, type Play, type Scene } from '../src/core/types'
+import { createSession, type Config, type Deps } from '../src/stage/session'
+import type { Heard, ListenOptions } from '../src/voice/listen'
+
+let n = 0
+const L = (who: string, t: string): LineItem => ({ id: `x${++n}`, kind: 'line', who: [who], segs: [{ k: 'say', t }] })
+const D = (text: string) => ({ id: `y${++n}`, kind: 'dir' as const, text })
+const brief = { gender: 'neutral' as const, age: 'middle' as const, traits: [] }
+const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))
+
+/** Everything waits to be told: clips play until `endClip`, the actor speaks when `said` is called. */
+function hands(items: Scene['items'], cfg: Partial<Config> = {}, more: Partial<Deps> = {}) {
+  const scene: Scene = { id: 's', title: 'T', items }
+  const voice = (id: string) => ({ provider: 'elevenlabs' as const, voiceId: id, name: id })
+  const play: Play = { id: 'p', title: 'P', me: 'ned', characters: [{ id: 'ned', name: 'Ned', brief, colour: 0, voice: voice('n') }, { id: 'ada', name: 'Ada', brief, colour: 1, voice: voice('a') }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
+  const spokenAloud: string[] = [], attempts: { score: number; prompted: boolean }[] = []
+  let endClip: (() => void) | undefined
+  let ear: { o: ListenOptions; ok: (h: Heard) => void } | undefined
+  const naps: (() => void)[] = []
+  const s = createSession({ play, scene, mode: 'run', help: 'full', settings: DEFAULT_SETTINGS, onAttempt: (_, a) => attempts.push({ score: a.score, prompted: a.prompted }), ...cfg }, {
+    sleep: () => new Promise(ok => { naps.push(ok) }),
+    player: {
+      play: async () => 'ended',
+      speak: t => { endClip?.(); spokenAloud.push(t); return new Promise(ok => { endClip = () => { endClip = undefined; ok('ended') } }) },
+      stop() { endClip?.() }, pause() {}, resume() {},
+    },
+    listener: {
+      start: o => new Promise(ok => { ear = { o, ok } }), finish() {},
+      cancel() { ear?.ok({ said: '', ms: 0, cancelled: true }); ear = undefined },
+    },
+    ...more,
+  })
+  return {
+    s, play, scene, spokenAloud, attempts, phase: () => s.view().phase,
+    async end() { endClip?.(); await tick() },
+    async nap(times = 1) { for (let i = 0; i < times; i++) { naps.splice(0).forEach(f => f()); await tick(1) } },
+    /** Finishes speaking; the words come back when `marks` is called. */
+    async stopTalking() { const e = ear!; ear = undefined; e.o.onSpoken?.(1); await tick(); return { marks: async (t: string) => { e.ok({ said: t, ms: 1 }); await tick() } } },
+    async say(t: string) { await (await this.stopTalking()).marks(t) },
+    async silence() { const e = ear!; ear = undefined; e.ok({ said: '', ms: 1 }); await tick() },
+    listening: () => !!ear,
+  }
+}
+
+it('stays paused through a gap, and while a voice is still being fetched', async () => {
+  const gap = hands([L('ned', 'One two three four five six.'), L('ada', 'Now me.')], { mode: 'listen', gap: true })
+  gap.s.start(); await tick()
+  gap.s.pause(); await gap.nap(30)
+  expect(gap.phase()).toBe('paused')
+  expect(gap.spokenAloud).toEqual([])
+  gap.s.resume(); await tick(); await gap.nap(30)
+  expect(gap.spokenAloud).toEqual(['Now me.'])
+  let give!: (b: Blob) => void
+  const played: Blob[] = []
+  const slow = hands([L('ada', 'Hello there.')], {}, { audio: { ensure: () => new Promise(ok => { give = ok }), prefetch: async () => {} }, player: { play: async b => { played.push(b); return 'ended' }, speak: async () => 'ended', stop() {}, pause() {}, resume() {} } })
+  slow.s.start(); await tick()
+  slow.s.pause(); give(new Blob(['x'])); await tick()
+  expect(played).toHaveLength(0)
+  slow.s.resume(); await tick()
+  expect(played).toHaveLength(1)
+})
+it('gives the whole line the second time I call for it by voice', async () => {
+  const text = 'I left the gate open and the goats went down to the sea.'
+  const h = hands([L('ned', text), L('ada', 'All of them?')])
+  h.s.start(); await tick()
+  await h.say('line')
+  expect(h.s.view()).toMatchObject({ reveal: 1 })
+  await h.end(); await h.say('line')
+  expect(h.s.view().reveal).toBe(2)
+  expect(h.spokenAloud.at(-1)).toBe(text)
+})
+it('picks up from where I dried, and accepts the whole line or just the rest', async () => {
+  const text = 'I walked the whole way home with the lamp unlit and the dog behind me.'
+  for (const reply of ['with the lamp unlit and the dog behind me', text]) {
+    const h = hands([L('ned', text)])
+    h.s.start(); await tick()
+    await h.say('I walked the whole way home line')
+    expect(h.spokenAloud[0]).toMatch(/^with the lamp/)
+    expect(h.s.view().given).toMatchObject({ mid: true })
+    await h.end(); await h.say(reply)
+    expect(h.attempts).toEqual([{ score: 100, prompted: true }])
+  }
+})
+it('keeps the marks for a line even if I press something before they arrive', async () => {
+  const h = hands([L('ned', 'The boat is ready.'), L('ada', 'Then go.'), L('ned', 'I will.')])
+  h.s.start(); await tick()
+  const late = await h.stopTalking()
+  h.s.next(); await late.marks('The boat is ready')
+  expect(h.attempts).toEqual([{ score: 100, prompted: false }])
+  h.s.stop()
+})
+it('doesn’t sit “checking” a last line that was skipped', async () => {
+  const h = hands([L('ada', 'Well?'), L('ned', 'No.')])
+  h.s.start(); await tick(); await h.end()
+  h.s.next(); await tick()
+  expect(h.phase()).toBe('finished')
+})
+it('forgives a silence once they have spoken again', async () => {
+  const h = hands([L('ned', 'Bring the rope up here.'), L('ned', 'And mind the step.'), L('ada', 'Yes.'), L('ned', 'Good.')])
+  h.s.start(); await tick()
+  await h.silence()
+  expect(h.s.view().notice).toContain('didn’t hear')
+  await h.say('Bring the rope up here and mind the step')
+  expect(h.s.view().notice).toBeUndefined()
+  await h.end(); await h.silence()
+  expect(h.phase()).toBe('yours')
+  await h.silence()
+  expect(h.phase()).toBe('paused')
+})
+it('stops drilling an empty room', async () => {
+  const line = L('ned', 'Nobody told me about the well.')
+  for (const mode of ['cues', 'build'] as const) {
+    const h = hands([line], { mode, help: 'hidden', lines: [{ scene: { id: 's', title: 'T', items: [line] }, line }] })
+    h.s.start(); await tick()
+    for (let i = 0; i < 3; i++) { await h.silence(); await h.end() }
+    expect(h.phase()).toBe('paused')
+    expect(h.listening()).toBe(false)
+  }
+})
+it('gives no credit in Build for a last go that was prompted, and shows it all the second time', async () => {
+  const line = L('ned', 'Fetch the ladder.')
+  const h = hands([line], { mode: 'build', lines: [{ scene: { id: 's', title: 'T', items: [line] }, line }] })
+  h.s.start(); await tick()
+  h.s.next(); await tick(); h.s.next(); await tick()
+  expect(h.s.view().step!.label).toContain('From memory')
+  h.s.prompt(); await tick(); await h.end()
+  h.s.prompt(); await tick(); await h.end()
+  expect(h.s.view().reveal).toBe(2)
+  await h.say('Fetch the ladder')
+  expect(h.attempts).toEqual([{ score: 100, prompted: true }])
+})
+it('silences the replay before the microphone opens for another go', async () => {
+  const h = hands([L('ned', 'The key is under the blue pot.')], { stopOnSlip: true })
+  h.s.start(); await tick()
+  await h.say('the money is in the red box')
+  expect(h.phase()).toBe('feedback')
+  h.s.hear(); await tick()
+  h.s.again(); await tick()
+  expect(h.listening()).toBe(true)
+  await h.end()
+  expect(h.phase()).toBe('yours')
+})
+it('waits when I ask to hear a line it was about to move on from', async () => {
+  const line = L('ned', 'Fetch the ladder.')
+  const h = hands([line], { mode: 'cues', lines: [{ scene: { id: 's', title: 'T', items: [line] }, line }] })
+  h.s.start(); await tick(); await h.say('Fetch the ladder')
+  h.s.hear(); await tick(); await h.nap()
+  expect(h.phase()).toBe('feedback')
+  h.s.next(); await tick()
+  expect(h.phase()).toBe('finished')
+})
+it('treats two speeches with a beat between as one when skipping and going back', async () => {
+  const a = L('ned', 'I have thought about it.'), b = L('ned', 'No.')
+  const h = hands([a, D('Beat.'), b, L('ada', 'Oh.')])
+  h.s.start(); await tick()
+  h.s.next(); await tick()
+  expect(h.spokenAloud).toEqual(['Oh.'])
+  h.s.back(); await tick()
+  expect(h.s.view().target).toBe('I have thought about it. No.')
+})
+it('forgets the trouble once it is running again, and still plays saved voices when offline', async () => {
+  const played: string[] = []
+  const h = hands([L('ada', 'First.'), L('ada', 'Second.'), L('ada', 'Third.')], { mode: 'listen' }, {
+    audio: { ensure: async () => { throw Object.assign(new Error('Offline.'), { kind: 'network' }) }, prefetch: async () => {}, saved: async p => (p.text === 'Third.' ? new Blob(['x']) : undefined) },
+    player: { play: async () => { played.push('clip'); return 'ended' }, speak: async t => { played.push(t); return 'ended' }, stop() {}, pause() {}, resume() {} },
+  })
+  h.s.start(); await tick(20)
+  expect(played).toEqual(['First.', 'Second.', 'clip'])
+  let fail = true
+  const t = hands([L('ada', 'First.')], {}, { player: { play: async () => 'ended', speak: async () => { if (fail) throw new Error('No sound.'); return 'ended' }, stop() {}, pause() {}, resume() {} } })
+  t.s.start(); await tick()
+  expect(t.s.view()).toMatchObject({ phase: 'trouble', trouble: 'No sound.' })
+  fail = false; t.s.resume(); await tick()
+  expect(t.s.view().trouble).toBeUndefined()
+})
+it('says which line is only the cue, even when it’s mine', async () => {
+  const mine = L('ned', 'I saw the light go out.'), line = L('ned', 'Then nothing at all for an hour.')
+  const scene = { id: 's', title: 'T', items: [L('ada', 'And?'), mine, line] }
+  const h = hands(scene.items, { mode: 'cues', lines: [{ scene, line }] })
+  h.s.start(); await tick(); await h.end()
+  expect(h.s.view()).toMatchObject({ item: mine, cue: true })
+  await h.end()
+  expect(h.s.view()).toMatchObject({ item: line, cue: false, phase: 'yours' })
+})

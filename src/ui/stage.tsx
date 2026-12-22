@@ -3,9 +3,9 @@ import { recordAttempt, status } from '../core/practice'
 import { isLine, spoken, type Help, type Item, type LineItem, type LineProgress } from '../core/types'
 import { getProgress, saveProgress } from '../store/db'
 import { getSettings } from '../store/settings'
-import { createSession, type Result, type Session, type View } from '../stage/session'
+import { createSession, opening, type Result, type Session, type View } from '../stage/session'
 import { gel, PLAIN } from './gels'
-import { go, playPath, plural, voiceKit } from './hooks'
+import { go, lineAudio, playPath, plural, useWakeLock, voiceKit } from './hooks'
 import { Btn, Icon, IconBtn, Segmented } from './kit'
 import { StartDrill, useStart } from './scene'
 import { clearBooking, getBooking, player, watchBooking, whenInterrupted, type Booking } from './theatre'
@@ -30,15 +30,16 @@ function Stage({ b }: { b: Booking }) {
       progress.current.set(line.id, p)
       void saveProgress(b.play.id, p).catch(() => {})
     },
-  }, { player, audio: voiceKit()?.audio, listener: b.listener }), [b])
+  }, { player, audio: lineAudio(), listener: b.listener }), [b])
   const v = useSyncExternalStore(session.subscribe, session.view)
-  const back = () => go(b.lines && b.title !== b.scene.title ? playPath(b.play.id) : playPath(b.play.id, `scene/${encodeURIComponent(b.scene.id)}`), true)
+  const back = () => go(b.home ?? playPath(b.play.id), true)
 
   useEffect(() => {
     let live = true
     getProgress(b.play.id).then(p => { progress.current = p }).catch(() => {}).finally(() => { if (live) session.start() })
     whenInterrupted(() => session.pause())
-    const hide = () => { if (document.hidden && !['finished', 'feedback', 'paused'].includes(session.view().phase)) session.pause() }
+    // Recorded voices carry on with the screen locked, so just listening needn't stop. A microphone does stop.
+    const hide = () => { if (document.hidden && !(b.mode === 'listen' && voiceKit())) session.pause() }
     document.addEventListener('visibilitychange', hide)
     return () => { live = false; whenInterrupted(); document.removeEventListener('visibilitychange', hide); session.stop(); if (getBooking() === b) clearBooking() }
   }, [session])
@@ -48,16 +49,21 @@ function Stage({ b }: { b: Booking }) {
   return <Live b={b} v={v} s={session} onLeave={back} />
 }
 
-function useWakeLock(on: boolean) {
+/** An iPhone's keyboard covers the bottom of the page rather than shrinking it. This lifts the typing box clear. */
+function useAboveKeyboard(on: boolean): CSSProperties {
+  const [box, setBox] = useState<CSSProperties>({})
   useEffect(() => {
-    if (!on || !('wakeLock' in navigator)) return
-    let lock: WakeLockSentinel | undefined, gone = false
-    const get = () => navigator.wakeLock.request('screen').then(l => { if (gone) void l.release(); else lock = l }, () => {})
-    void get()
-    const again = () => { if (!document.hidden) void get() }
-    document.addEventListener('visibilitychange', again)
-    return () => { gone = true; document.removeEventListener('visibilitychange', again); void lock?.release() }
+    const vv = window.visualViewport
+    if (!on || !vv) return
+    const fit = () => {
+      const hidden = innerHeight - vv.height
+      setBox(vv.scale > 1.01 || hidden < 80 ? {} : { top: vv.offsetTop, bottom: Math.max(0, hidden - vv.offsetTop) })
+    }
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
   }, [on])
+  return box
 }
 
 function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: () => void }) {
@@ -69,15 +75,23 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const item = v.item
   const mine = !!item && isLine(item) && item.who.includes(me)
   const who = item && isLine(item) ? item.who.map(w => b.play.characters.find(c => c.id === w)) : []
-  const yours = mine && b.mode !== 'listen'
+  const yours = mine && b.mode !== 'listen' && !v.cue
   const myTurn = v.phase === 'yours' || v.phase === 'checking'
   const colour = who[0] ? gel(who[0].colour) : PLAIN
   const text = v.target ?? (item && isLine(item) ? spoken(item) : item?.text ?? '')
   const paused = v.phase === 'paused' || v.phase === 'trouble'
 
   useEffect(() => { setTyped('') }, [v.item, v.target])
+  const page = useRef<HTMLElement>(null)
+  // A long speech may have been scrolled; the next line starts at the top.
+  useLayoutEffect(() => { if (page.current) page.current.scrollTop = 0 }, [v.item, v.target, v.phase === 'feedback'])
+  const box = useAboveKeyboard(!b.listener)
+  /** Moving round by Tab: then Space belongs to the button in focus, not to the scene. */
+  const tabbing = useRef(false)
   const keysRef = useRef<(e: KeyboardEvent) => void>(() => {})
   keysRef.current = e => {
+    if (e.key === 'Tab') tabbing.current = true
+    if (e.repeat || (e.key === ' ' && tabbing.current && e.target instanceof HTMLButtonElement)) return
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return
     const k = e.key.toLowerCase()
     const act: Record<string, () => void> = {
@@ -87,7 +101,12 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     }
     if (act[k]) { e.preventDefault(); act[k]() }
   }
-  useEffect(() => { const f = (e: KeyboardEvent) => keysRef.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [])
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => keysRef.current(e), p = () => { tabbing.current = false }
+    addEventListener('keydown', f)
+    addEventListener('pointerdown', p)
+    return () => { removeEventListener('keydown', f); removeEventListener('pointerdown', p) }
+  }, [])
 
   const words = () => {
     if (!item) return null
@@ -102,7 +121,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const len = text.length
   const size = len < 40 ? 'xl' : len < 110 ? 'l' : len < 260 ? 'm' : 's'
   return (
-    <div className={`stage ${yours ? 'mine' : ''} ${v.phase}`} style={{ '--gel': colour } as CSSProperties}>
+    <div className={`stage ${yours ? 'mine' : ''} ${v.phase}`} style={{ '--gel': colour, ...box } as CSSProperties}>
       <header>
         <IconBtn icon="close" label="Leave the scene" onClick={onLeave} />
         <div className="where"><b>{b.title}</b><span>{b.lines ? `${Math.min(v.at + 1, v.total)} of ${v.total}` : ''}{v.step ? `${b.lines && b.lines.length > 1 ? ', ' : ''}step ${v.step.at + 1} of ${v.step.total}` : ''}</span></div>
@@ -110,13 +129,14 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
         <div className="track"><i style={{ width: `${100 * (v.step ? (v.at + v.step.at / v.step.total) / v.total : v.at / Math.max(1, v.total))}%` }} /></div>
       </header>
 
-      <main aria-live="polite">
+      {/* Not a live region while the scene runs: a screen reader would talk over the cast, and into the microphone. */}
+      <main ref={page} aria-live={v.phase === 'feedback' ? 'polite' : 'off'}>
         {v.phase === 'feedback' && v.last ? <Feedback r={v.last} s={s} build={b.mode === 'build'} /> : (
           <>
             {v.before && isLine(v.before) && <p className="before"><b>{b.play.characters.find(c => c.id === (v.before as LineItem).who[0])?.name}</b> <ItemText item={v.before} /></p>}
             <h2>{who.length ? who.map(w => w?.name).join(' & ') : 'Stage direction'}{v.step && <span> {v.step.label}</span>}</h2>
-            <FitText className={`said ${size}`}>{words()}</FitText>
-            {v.reveal === 1 && yours && (v.fade !== undefined ? v.fade > 0 : help !== 'full' || b.mode !== 'run') && <p className="hint">Starts: “{firstWords(text)}…”</p>}
+            <p className={`said ${size}`}>{words()}</p>
+            {v.reveal === 1 && yours && (v.fade !== undefined ? v.fade > 0 : help !== 'full' || b.mode !== 'run') && <p className="hint">{v.given?.mid ? 'Then' : 'Starts'}: “{v.given?.text ?? opening(text)}…”</p>}
             {v.partial && <p className="partial">{v.partial}</p>}
           </>
         )}
@@ -131,13 +151,13 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
           </button>
         )}
         {v.phase === 'yours' && !b.listener && (
-          <form className="typing" onSubmit={e => { e.preventDefault(); if (typed.trim()) s.typed(typed) }}>
+          <form className="typing" onSubmit={e => { e.preventDefault(); if (typed.trim()) { setTyped(''); s.typed(typed) } }}>
             <input autoFocus aria-label="Type your line" placeholder="Type your line" value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit">Check</Btn>
           </form>
         )}
         {v.phase === 'feedback'
           ? <div className="acts"><Btn icon="again" onClick={s.again}>Again</Btn><Btn icon="ear" onClick={s.hear}>Hear it</Btn><Btn kind="main" onClick={s.next}>Next</Btn></div>
-          : yours && (myTurn || v.phase === 'playing') && b.mode !== 'listen'
+          : yours && (myTurn || v.phase === 'playing' || v.phase === 'loading')
             ? <div className="acts"><Btn onClick={s.prompt}>{v.reveal === 0 ? 'Line!' : 'Give me all of it'}</Btn>{b.listener && <Btn kind="main" disabled={v.phase !== 'yours'} onClick={s.done}>{v.phase === 'checking' ? 'Checking…' : 'I’ve finished'}</Btn>}</div>
             : null}
         <div className="transport">
@@ -150,11 +170,10 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     </div>
   )
 }
-const firstWords = (t: string) => { const w = t.split(' '); return w.slice(0, Math.max(1, Math.min(5, Math.ceil(w.length / 2)))).join(' ') }
 const slips = (r: Result) => {
   const w = r.grade.words.filter(x => x.s !== 'ok')
   if (!w.length) return 'You added a word or two'
-  return w.slice(0, 2).map(x => (x.s === 'missed' ? `left out “${bare(x.t)}”` : `“${bare(x.t)}”, not “${x.said}”`)).join(', ') + (w.length > 2 ? `, and ${w.length - 2} more` : '')
+  return w.slice(0, 2).map(x => (x.s === 'missed' ? `left out “${bare(x.t)}”` : x.said ? `“${bare(x.t)}”, not “${x.said}”` : `“${bare(x.t)}”`)).join(', ') + (w.length > 2 ? `, and ${w.length - 2} more` : '')
 }
 const bare = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
 
@@ -165,13 +184,6 @@ function Lamp({ v, yours, s, typing }: { v: View; yours: boolean; s: Session; ty
   const go = v.phase === 'yours'
   const say = v.phase === 'trouble' ? 'Stopped' : v.phase === 'paused' ? 'Paused' : v.phase === 'loading' ? 'Fetching voice' : v.phase === 'checking' ? 'Checking' : v.phase === 'feedback' ? '' : go ? (typing ? 'Type it' : 'Go') : yours ? 'Your line' : 'Stand by'
   return say ? <span ref={ref} className={`lamp ${go ? 'go' : ''}`} role="status"><i />{say}</span> : null
-}
-
-/** Shrinks long speeches to fit, then lets them scroll. */
-function FitText({ className, children }: { className: string; children: React.ReactNode }) {
-  const ref = useRef<HTMLParagraphElement>(null)
-  useLayoutEffect(() => { ref.current?.scrollTo(0, 0) })
-  return <p ref={ref} className={className}>{children}</p>
 }
 
 function Feedback({ r, build }: { r: Result; s: Session; build: boolean }) {
