@@ -38,7 +38,7 @@ function BioText({ play, bio, mine }: { play: Play; bio: Bio; mine: boolean }) {
   return (
     <div className="bio">
       <p className="lead">{bio.background}</p>
-      <h3>{mine ? 'What drives them' : 'What they want'}</h3><p>{bio.wants}</p>
+      <h3>What they want</h3><p>{bio.wants}</p>
       {bio.journey && <><h3>From first entrance to last</h3><p>{bio.journey}</p></>}
       {bio.others.length > 0 && <><h3>What they make of the others</h3><ul className="others">{bio.others.map(o => { const c = nameOf(play, o.id); return c && <li key={o.id}><Tile c={c} /><p><b>{c.name}</b> {o.t}</p></li> })}</ul></>}
       {!!bio.open?.length && <><h3>{mine ? 'For you to decide' : 'Left open by the script'}</h3><ul className="open">{bio.open.map((q, i) => <li key={i}>{q}</li>)}</ul></>}

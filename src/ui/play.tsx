@@ -21,7 +21,7 @@ const DIRECTING = [['sections', 'Running order'], ['here', 'Who’s here'], ['no
 const asActor = (me: string[]) => (p: Play): Play => ({ ...p, me, view: undefined })
 const asDirector = (p: Play): Play => ({ ...p, view: 'director' })
 
-export function PlayPage({ id, tab }: { id: string; tab: string }) {
+export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
   const { data, update } = usePlay(id)
   const casting = useCasting(data?.play, update)
   const [swap, setSwap] = useState(false)
@@ -32,6 +32,8 @@ export function PlayPage({ id, tab }: { id: string; tab: string }) {
   // A director has no lines, so nothing below should treat any as theirs.
   const play = directing ? { ...data.play, me: undefined } : data.play
   const parts = myParts(play), me = parts[0], TABS = directing ? DIRECTING : ACTING
+  // An actor has no Notes tab, and a director no Speeches, so switching lands on the first one.
+  const tab = TABS.some(([k]) => k === asked) ? asked : 'sections'
   if (!me && !directing) return (
     <div className="page narrow"><header className="top"><IconBtn icon="back" label="Back" onClick={() => go('')} /><h1>Who are you playing?</h1></header>
       <Who play={play} warnings={[]} onPick={me => void update(asActor(me))} onDirect={() => void update(asDirector)} /></div>
@@ -71,7 +73,8 @@ const SOLID = 'You’ve got the line right, or very nearly, two or three times, 
 function BackTo({ play, progress }: Loaded) {
   const staged = useMemo(() => asStaged(play), [play]), scene = staged.scenes.find(s => s.id === lastScene(play.id))
   const { start, wait, sheet } = useStart(play.id), finding = useBeingCast(play.id)
-  if (!scene) return null
+  // The last section may be one that only the part they had before is in.
+  if (!scene || (play.me?.length && !myLines(scene, play.me).length)) return null
   const run = lastRun(staged, scene, progress)
   if (!run) return <a className="btn main carry" href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{scene.title}”</span></a>
   return <><Btn kind="main" className="carry" disabled={wait || finding} onClick={() => void start(run)}><Icon name="play" size={18} /><span>Carry on with “{scene.title}”</span></Btn>{sheet}</>
