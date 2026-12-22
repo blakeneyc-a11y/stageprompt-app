@@ -87,12 +87,12 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--hot); }
 .hello .mouth { width: 112%; margin: -9% -6% -6%; }
 @media (min-width: 800px) { .hello { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; } .hello .mouth { width: 118%; margin: -10% -9% -4%; } }
 .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 20px; }
-.poster { position: relative; background: var(--gel); color: var(--on-gel); border-radius: 28px; display: grid; overflow: hidden; }
+.poster { container-type: inline-size; position: relative; background: var(--gel); color: var(--on-gel); border-radius: 28px; display: grid; overflow: hidden; }
 .poster > a { display: flex; flex-direction: column; text-decoration: none; border-radius: inherit; }
 .poster h2 { font-size: clamp(33px, 9vw, 40px); line-height: .98; overflow-wrap: anywhere; text-wrap: balance; }
 .bill { padding: 20px 22px 22px; display: grid; gap: 8px; flex: 1; align-content: start; } .bill .as { margin-top: 6px; }
 .learned { display: grid; gap: 6px; font-size: 14px; font-weight: 600; } .bill .learned { margin-top: auto; }
-.poster > .iconbtn { position: absolute; top: 10px; right: 10px; background: rgb(255 255 255 / .82); color: #2a1026; }
+.poster > .iconbtn { position: absolute; top: calc(50cqw + 12px); right: 10px; } .poster:not(.add) h2 { padding-right: 38px; }
 .cast-poster { display: grid; grid-template-columns: repeat(4, 1fr); aspect-ratio: 2; } .cast-poster .tile .mouth { width: 84%; }
 .cast-poster .tile:first-child { grid-area: span 2 / span 2; }
 .of1 .tile:first-child { grid-column: span 4; } .of1 .mouth { width: 46% !important; }

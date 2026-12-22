@@ -25,7 +25,7 @@ export function Tile({ c, open, talk, className = '' }: { c: Character; open?: n
 const OPEN = [.5, .12, .3, .75, .2]
 /** The play's poster: its leads, each in their own light, yours the largest. */
 export function Poster({ play }: { play: Play }) {
-  const cast = useMemo(() => { const all = byLines(play).map(r => r.c), mine = all.filter(c => play.me?.includes(c.id)); return [...mine, ...all.filter(c => !mine.includes(c))].slice(0, 5) }, [play])
+  const cast = useMemo(() => { const all = byLines(play).map(r => r.c), mine = all.filter(c => play.me?.includes(c.id)); return [...mine.slice(0, 1), ...all.filter(c => !mine.includes(c)), ...mine.slice(1)].slice(0, 5) }, [play])
   return <div className={`cast-poster of${cast.length}`} aria-hidden="true">{cast.map((c, i) => <Tile key={c.id} c={c} open={OPEN[i]} />)}</div>
 }
 

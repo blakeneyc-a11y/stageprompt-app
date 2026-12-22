@@ -397,10 +397,11 @@ export function sectionInput(title: string, items: RawItem[]): Parameters<typeof
   }
 }
 
+const curly = (s: string) => s.replace(/(\p{L})'/gu, '$1’')
 export function readSections(json: unknown, items: RawItem[]): Section[] {
   if (!isObj(json)) throw new Error('not sections')
   const given = arr(json.sections).filter(isObj).filter(s => Number.isInteger(s.start) && str(s.title))
-    .map(s => ({ start: s.start as number, title: str(s.title).replace(/\.$/, ''), summary: str(s.summary) }))
+    .map(s => ({ start: s.start as number, title: curly(str(s.title).replace(/\.$/, '')), summary: curly(str(s.summary)) }))
     .sort((a, b) => a.start - b.start)
   const out = new Map<number, Section>()
   for (const b of blocksOf(items)) {
