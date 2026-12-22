@@ -164,6 +164,14 @@ describe('reading descriptions', () => {
     const a = voice('Mara - calm', 'female', 'young', 'irish', 'calm', '', { ownerId: 'o' })
     expect(alike(a, voice('Mara - angry', 'female', 'old', 'british', 'x', '', { ownerId: 'o' }))).toBe(1)
   })
+  it('gives parts to performers and directions to readers when little else differs', () => {
+    const b = { gender: 'female', age: 'middle', traits: [] } as const
+    const is = (useCase: string, role?: 'narrator', d = '') => score(voice('X', 'female', 'middle_aged', 'american', 'natural', d, { useCase }), { ...b, traits: [] }, role)!
+    for (const good of ['characters_animation', 'characters', 'entertainment_tv', 'conversational'])
+      for (const flat of ['narrative_story', 'informative_educational', 'advertisement']) expect(is(good), `${good} > ${flat}`).toBeGreaterThan(is(flat) + 5)
+    expect(is('conversational', undefined, 'Trained stage actor')).toBeGreaterThan(is('conversational', undefined, 'Corporate presenter'))
+    expect(is('narrative_story', 'narrator')).toBeGreaterThan(is('characters_animation', 'narrator'))
+  })
   it('has distinct built-in voices', () => expect(new Set(INFINITY.map(v => v.voiceId)).size).toBe(19))
 })
 

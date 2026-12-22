@@ -1,17 +1,19 @@
-/** Each character is lit in one colour throughout, like a gel over a lamp. Dark ink reads on every one of them. */
-export const GELS = [
-  '#79D2C8', // sea
-  '#F5D056', // straw
-  '#86B9F2', // sky
-  '#F7A3C2', // rose
-  '#F9A76B', // apricot
-  '#BDA8F2', // lavender
-  '#A9D374', // fern
-  '#F48B80', // coral
-  '#B4CAD6', // steel
-  '#DDE36A', // lime
-  '#D3C7B4', // sand
-  '#D79FDD', // plum
+/** Each character keeps one colour throughout, and lips that stand out against it. Dark ink reads on every one. */
+const PAIRS: [ground: string, lip: string][] = [
+  ['#FF6A4D', '#A3113A'], // tomato
+  ['#FFBE3D', '#E2331F'], // marigold
+  ['#8CC2FF', '#D91E4E'], // sky
+  ['#FFA3CB', '#D3123F'], // pink
+  ['#6FDDB8', '#E5392F'], // mint
+  ['#C3A8FF', '#C4124F'], // lilac
+  ['#CBE651', '#DD2F2A'], // lime
+  ['#FFC6A1', '#CC2136'], // peach
+  ['#62D6E6', '#DB2348'], // aqua
+  ['#F0A0F5', '#A80F52'], // orchid
+  ['#EBD98A', '#CB2A2A'], // sand
+  ['#FF9A8C', '#A50F33'], // salmon
 ]
-export const gel = (n: number | undefined) => GELS[(n ?? 8) % GELS.length]
-export const PLAIN = '#D5D8DC'
+export const GELS = PAIRS.map(p => p[0])
+export const gel = (n: number | undefined) => (n === undefined ? PLAIN : GELS[n % GELS.length])
+export const lipOf = (n: number | undefined) => (n === undefined ? '#E0203F' : PAIRS[n % PAIRS.length][1])
+export const PLAIN = '#E3DDE4'

@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { recordAttempt, status } from '../core/practice'
-import { isLine, spoken, type Help, type Item, type LineItem, type LineProgress } from '../core/types'
+import { isLine, isMine, spoken, type Help, type Item, type LineItem, type LineProgress } from '../core/types'
 import { getProgress, saveProgress } from '../store/db'
 import { getSettings } from '../store/settings'
 import { createSession, opening, type Result, type Session, type View } from '../stage/session'
+import { myParts } from './cast'
 import { gel, PLAIN } from './gels'
 import { go, lineAudio, playPath, plural, useWakeLock, voiceKit } from './hooks'
 import { Btn, Icon, IconBtn, Segmented } from './kit'
+import { lipsFor, Mouth } from './mouth'
 import { StartDrill, useStart } from './scene'
 import { clearBooking, getBooking, player, watchBooking, whenInterrupted, type Booking } from './theatre'
 import { ItemText, Marked, MyWords, verdictWords } from './words'
@@ -71,9 +73,9 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const setHelp = (h: Help) => { setHelpState(h); s.setHelp(h) }
   const [typed, setTyped] = useState('')
   const [showLast, setShowLast] = useState(false)
-  const me = b.play.me!
+  const me = b.play.me
   const item = v.item
-  const mine = !!item && isLine(item) && item.who.includes(me)
+  const mine = !!item && isMine(item, me)
   const who = item && isLine(item) ? item.who.map(w => b.play.characters.find(c => c.id === w)) : []
   const yours = mine && b.mode !== 'listen' && !v.cue
   const myTurn = v.phase === 'yours' || v.phase === 'checking'
@@ -118,6 +120,8 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     if (help === 'full' && b.mode !== 'cues' && b.mode !== 'offbook' && !v.target) return <ItemText item={item} />
     return <MyWords text={text} help={b.mode === 'cues' || b.mode === 'offbook' ? 'hidden' : help} seed={item.id} />
   }
+  const face = who[0], lips = useMemo(() => face && lipsFor(face), [face])
+  const speaking = v.phase === 'playing' && !paused
   const len = text.length
   const size = len < 40 ? 'xl' : len < 110 ? 'l' : len < 260 ? 'm' : 's'
   return (
@@ -134,6 +138,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
         {v.phase === 'feedback' && v.last ? <Feedback r={v.last} s={s} build={b.mode === 'build'} /> : (
           <>
             {v.before && isLine(v.before) && <p className="before"><b>{b.play.characters.find(c => c.id === (v.before as LineItem).who[0])?.name}</b> <ItemText item={v.before} /></p>}
+            {face && lips && <Mouth key={face.id} lips={lips} colour={face.colour} className={size} open={yours && myTurn ? .3 : .16} talk={yours ? (v.phase === 'yours' && b.listener ? s.onLevel : speaking) : speaking} />}
             <h2>{who.length ? who.map(w => w?.name).join(' & ') : 'Stage direction'}{v.step && <span> {v.step.label}</span>}</h2>
             <p className={`said ${size}`}>{words()}</p>
             {v.reveal === 1 && yours && (v.fade !== undefined ? v.fade > 0 : help !== 'full' || b.mode !== 'run') && <p className="hint">{v.given?.mid ? 'Then' : 'Starts'}: “{v.given?.text ?? opening(text)}…”</p>}
@@ -203,9 +208,9 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
   const score = words ? Math.floor(all.reduce((n, r) => n + r.grade.score * r.grade.words.length, 0) / words) : 0
   const missed = all.filter(r => r.grade.score < 95 || r.prompted), prompts = all.filter(r => r.prompted).length
   const home = (l: LineItem) => b.play.scenes.find(s => s.items.some(i => i.id === l.id)) ?? b.scene
-  const me = b.play.characters.find(c => c.id === b.play.me)
+  const me = myParts(b.play)[0]
   const n = b.play.scenes.findIndex(s => s.id === b.scene.id)
-  const nextScene = b.play.scenes.slice(n + 1).find(s => s.items.some((i: Item) => isLine(i) && i.who.includes(b.play.me!)))
+  const nextScene = b.play.scenes.slice(n + 1).find(s => s.items.some((i: Item) => isMine(i, b.play.me)))
   const againConfig = { ...b, settings: getSettings(), from: 0 }
   if (b.mode === 'listen' || !all.length) return (
     <div className="page narrow end" style={{ '--gel': gel(me?.colour) } as CSSProperties}>
@@ -217,6 +222,7 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
   return (
     <div className="page end" style={{ '--gel': gel(me?.colour) } as CSSProperties}>
       <div className="banner score"><header className="top"><IconBtn icon="back" label="Back" onClick={onBack} /></header>
+        {me && <div className="face"><Mouth lips={lipsFor(me)} colour={me.colour} open={.15 + score / 118} /></div>}
         <p className="big">{score}%</p>
         <h1>{score >= 100 && !prompts ? 'Word perfect.' : missed.length ? `${plural(missed.length, 'line')} to tidy up` : 'Every line solid enough to build on.'}</h1>
         <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}. {b.title}.</p></div>

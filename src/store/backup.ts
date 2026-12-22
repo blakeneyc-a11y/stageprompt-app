@@ -1,8 +1,9 @@
 /** Moving a play between devices: one file out, one file in. */
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { recordAttempt } from '../core/practice'
 import type { Attempt, CastVoice, LineProgress, Play } from '../core/types'
 import { audioKeys, getStoredAudio, getPlay, getProgress, putAudio, savePlay, saveProgress } from './db'
+import { getKeys, getSettings, setSettings } from './settings'
 import { cleanFile, PlayFileError, type PlayFile } from './validate'
 
 const MAX_JSON = 40e6, MAX_ZIP = 600e6, MAX_SOUND = 50e6
@@ -10,25 +11,67 @@ type AudioIndex = { file: string; key: string; mime: string; chars: number; at: 
 
 const fileName = (title: string) => title.normalize('NFC').replace(/[\\/:*?"<>|\p{C}]+/gu, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'Untitled'
 
-export async function exportPlay(playId: string, { withAudio = false }: { withAudio?: boolean } = {}): Promise<{ name: string; blob: Blob }> {
+export type ExportOptions = {
+  withAudio?: boolean
+  /** A copy for the rest of the cast: always with the voices, never with this person's part or progress. */
+  forCast?: boolean
+  /** Pack only these clips. Without it, every clip kept for the play goes in, old takes too. */
+  keys?: Set<string>
+  onProgress?: (done: number, total: number) => void
+}
+
+export async function exportPlay(playId: string, { withAudio = false, forCast = false, keys, onProgress }: ExportOptions = {}): Promise<{ name: string; blob: Blob }> {
   const play = await getPlay(playId)
   if (!play) throw new Error('That play is no longer on this device.')
+  const { voiceModel, acting, readDirections } = getSettings()
   // Built from the same whitelist that guards imports, so nothing private can ride along.
-  const file: PlayFile = cleanFile({ format: 'offbook-play', version: 1, play, progress: [...(await getProgress(playId)).values()] })
-  const name = `${fileName(play.title)}.play`, json = JSON.stringify(file)
-  if (!withAudio) return { name: `${name}.json`, blob: new Blob([json], { type: 'application/json' }) }
+  const file: PlayFile = cleanFile({
+    format: 'offbook-play', version: 1,
+    ...(forCast ? { play: { ...play, me: undefined }, madeWith: { voiceModel, acting, readDirections } } : { play, progress: [...(await getProgress(playId)).values()] }),
+  })
+  const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}.play`, json = JSON.stringify(file)
+  if (!withAudio && !forCast) return { name: `${name}.json`, blob: new Blob([json], { type: 'application/json' }) }
 
-  const zip: Zippable = { 'play.json': [strToU8(json), { level: 6 }] }
+  const zip = zipToBlob()
+  zip.add('play.json', strToU8(json), true)
   const index: AudioIndex = []
-  for (const key of await audioKeys(playId)) {
+  const have = await audioKeys(keys ? undefined : playId)
+  const wanted = keys ? [...keys].filter(k => have.has(k)) : [...have]
+  let done = 0
+  onProgress?.(0, wanted.length)
+  for (const key of wanted) {
     const a = await getStoredAudio(key)
-    if (!a) continue
-    const path = `audio/${index.length}.${a.blob.type.includes('wav') ? 'wav' : 'mp3'}`
-    index.push({ file: path, key, mime: a.blob.type, chars: a.chars, at: a.at })
-    zip[path] = [new Uint8Array(await a.blob.arrayBuffer()), { level: 0 }] // already compressed
+    if (a) {
+      const path = `audio/${index.length}.${a.blob.type.includes('wav') ? 'wav' : 'mp3'}`
+      index.push({ file: path, key, mime: a.blob.type, chars: a.chars, at: a.at })
+      zip.add(path, new Uint8Array(await a.blob.arrayBuffer()))
+    }
+    onProgress?.(++done, wanted.length)
   }
-  zip['audio/index.json'] = strToU8(JSON.stringify(index))
-  return { name: `${name}.zip`, blob: new Blob([zipSync(zip) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }) }
+  zip.add('audio/index.json', strToU8(JSON.stringify(index)), true)
+  return { name: `${name}.zip`, blob: zip.finish() }
+}
+
+/** Packs as it goes, handing finished stretches to the browser: a whole play's voices in memory twice over is too much for a phone. */
+function zipToBlob() {
+  let parts: BlobPart[] = [], waiting = 0, failed: Error | undefined
+  const zip = new Zip((e, chunk) => {
+    if (e) { failed ??= e; return }
+    parts.push(chunk as Uint8Array<ArrayBuffer>)
+    if ((waiting += chunk.length) > 4e6) { parts = [new Blob(parts)]; waiting = 0 }
+  })
+  return {
+    add(path: string, data: Uint8Array, squeeze = false) {
+      const f = squeeze ? new ZipDeflate(path, { level: 6 }) : new ZipPassThrough(path) // sound is already compressed
+      zip.add(f)
+      f.push(data, true)
+    },
+    finish() {
+      zip.end()
+      if (failed) throw failed
+      return new Blob(parts, { type: 'application/zip' })
+    },
+  }
 }
 
 const parse = (bytes: Uint8Array): unknown => {
@@ -36,8 +79,12 @@ const parse = (bytes: Uint8Array): unknown => {
 }
 const TOO_BIG = 'This file is too big to be a play.'
 
-function readZip(bytes: Uint8Array): { file: PlayFile; sounds: { key: string; mime: string; chars: number; at: number; data: Uint8Array }[] } {
+type Sound = { file: string; key: string; mime: string; chars: number; at: number }
+
+/** The script and a list of the sounds, which stay packed until `unpack` asks for them. */
+function readZip(bytes: Uint8Array): { file: PlayFile; sounds: Sound[] } {
   let total = 0
+  const there = new Set<string>()
   let files: Record<string, Uint8Array>
   try {
     files = unzipSync(bytes, {
@@ -45,7 +92,8 @@ function readZip(bytes: Uint8Array): { file: PlayFile; sounds: { key: string; mi
         const json = f.name === 'play.json' || f.name === 'audio/index.json'
         if (!json && !/^audio\/\d+\.(mp3|wav)$/.test(f.name)) return false
         if (f.originalSize > (json ? MAX_JSON : MAX_SOUND) || (total += f.originalSize) > MAX_ZIP) throw new PlayFileError(TOO_BIG)
-        return true
+        if (!json && f.originalSize) there.add(f.name)
+        return json
       },
     })
   } catch (e) {
@@ -54,14 +102,18 @@ function readZip(bytes: Uint8Array): { file: PlayFile; sounds: { key: string; mi
   }
   const file = cleanFile(files['play.json'] && parse(files['play.json']))
   const index = files['audio/index.json'] ? parse(files['audio/index.json']) : []
-  const sounds = (Array.isArray(index) ? index : []).flatMap(x => {
+  const sounds = (Array.isArray(index) ? index : []).flatMap((x): Sound[] => {
     const s = (x && typeof x === 'object' ? x : {}) as AudioIndex[number]
-    const data = typeof s.file === 'string' && Object.prototype.hasOwnProperty.call(files, s.file) && s.file.startsWith('audio/') && !s.file.endsWith('.json') ? files[s.file] : undefined
-    if (!data?.length || typeof s.key !== 'string' || !s.key || s.key.length > 1000) return []
+    if (!there.has(s.file) || typeof s.key !== 'string' || !s.key || s.key.length > 1000) return []
     const mime = typeof s.mime === 'string' && /^audio\/[\w.+-]{1,40}$/.test(s.mime) ? s.mime : 'audio/mpeg'
-    return [{ key: s.key, mime, chars: Number.isFinite(s.chars) ? Math.max(0, s.chars) : 0, at: Number.isFinite(s.at) ? s.at : 0, data }]
+    return [{ file: s.file, key: s.key, mime, chars: Number.isFinite(s.chars) ? Math.max(0, s.chars) : 0, at: Number.isFinite(s.at) ? s.at : 0 }]
   })
   return { file, sounds }
+}
+
+function unpack(bytes: Uint8Array, names: Set<string>): Record<string, Uint8Array> {
+  // One bad stretch costs those voices, not the play.
+  try { return unzipSync(bytes, { filter: f => names.has(f.name) && f.originalSize <= MAX_SOUND }) } catch { return {} }
 }
 
 const handPicked = (mine?: CastVoice, theirs?: CastVoice) => {
@@ -75,7 +127,7 @@ export function mergePlays(mine: Play, theirs: Play): Play {
   const base = theirs.updatedAt >= mine.updatedAt ? theirs : mine
   const byId = (p: Play) => new Map(p.characters.map(c => [c.id, c]))
   const a = byId(mine), b = byId(theirs)
-  const me = [mine.me, theirs.me].find(id => id && base.characters.some(c => c.id === id))
+  const me = [mine.me, theirs.me].map(ids => ids?.filter(id => base.characters.some(c => c.id === id))).find(ids => ids?.length)
   return {
     ...base,
     characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice) })),
@@ -98,7 +150,18 @@ export function mergeProgress(mine: LineProgress | undefined, theirs: LineProgre
     .reduce<LineProgress | undefined>((p, a) => recordAttempt(p, mine.lineId, a), undefined)!
 }
 
-export async function importFile(file: Blob): Promise<Play> {
+/** The cast's copy, on a phone that can't make voices: script and voices must match its clips, so they come from the file. The part and progress stay. */
+const takeCastCopy = (mine: Play, theirs: Play): Play => {
+  const me = mine.me?.filter(id => theirs.characters.some(c => c.id === id))
+  return { ...theirs, ...(me?.length && { me }) }
+}
+
+export type ImportOptions = {
+  /** Counts the voices being stored. Ends short of the total when the device runs out of room. */
+  onProgress?: (done: number, total: number) => void
+}
+
+export async function importFile(file: Blob, { onProgress }: ImportOptions = {}): Promise<Play> {
   if (file.size > MAX_ZIP) throw new PlayFileError(TOO_BIG)
   if (!file.size) throw new PlayFileError('This file is empty.')
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -106,16 +169,25 @@ export async function importFile(file: Blob): Promise<Play> {
   if (!zipped && file.size > MAX_JSON) throw new PlayFileError(TOO_BIG)
   const { file: data, sounds } = zipped ? readZip(bytes) : { file: cleanFile(parse(bytes)), sounds: [] }
 
+  const adopt = data.madeWith && !getKeys().elevenlabs ? data.madeWith : undefined
   const mine = await getPlay(data.play.id)
-  const play = mine ? mergePlays(mine, data.play) : data.play
+  const play = !mine ? data.play : adopt ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play)
   const progress = await getProgress(play.id)
   await savePlay(play)
   await saveProgress(play.id, data.progress.map(p => mergeProgress(progress.get(p.lineId), p)))
+  if (adopt) setSettings(adopt)
 
   const have = await audioKeys()
-  for (const s of sounds) {
-    if (have.has(s.key)) continue
-    if (!await putAudio(s.key, new Blob([s.data as Uint8Array<ArrayBuffer>], { type: s.mime }), { chars: s.chars, playId: play.id, at: s.at })) break // no room: voices can be made again
+  const todo = sounds.filter(s => !have.has(s.key))
+  let done = 0
+  onProgress?.(0, todo.length)
+  for (let i = 0; i < todo.length; i += 40) {
+    const batch = todo.slice(i, i + 40), files = unpack(bytes, new Set(batch.map(s => s.file)))
+    for (const s of batch) {
+      const sound = files[s.file]
+      if (sound?.length && !await putAudio(s.key, new Blob([sound as Uint8Array<ArrayBuffer>], { type: s.mime }), { chars: s.chars, playId: play.id, at: s.at })) return play // no room: voices can be made again
+      onProgress?.(++done, todo.length)
+    }
   }
   return play
 }

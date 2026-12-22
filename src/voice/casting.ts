@@ -121,6 +121,9 @@ const castable = (v: ElVoice) =>
 /** Standing in for one another jars less than a foreign accent would. */
 const NATIVE = new Set(['north american', 'british isles', 'antipodean'])
 
+const PERFORMS = /\b(actor|actress|acting|theat(re|er)|stage|expressive|emotive|emotional range|versatile|dramatic|audio drama)\b/
+const READS = /\b(news(reader|caster)?|anchor|announcer|presenter|corporate|e-?learning|explainer|voicemail|ivr)\b/
+
 type Role = 'part' | 'narrator'
 
 /** Whether the script asks for somewhere smaller than the library's own label. */
@@ -167,7 +170,12 @@ export function score(v: ElVoice, b: VoiceBrief, role: Role = 'part', house?: Ac
 
   const use = (v.useCase ?? '').replace(/_/g, ' ')
   if (role === 'narrator') s += /narrat|story/.test(use) ? 15 : /informative|educat/.test(use) ? 5 : /character/.test(use) ? -4 : 0
-  else s += /character|conversation|animation/.test(use) ? 10 : /narrat|story/.test(use) ? 4 : 0
+  // An actor's voice over a reader's: narration and news voices stay even and measured whatever the note says.
+  else {
+    s += /character|animation/.test(use) ? 12 : /conversation|entertain/.test(use) ? 10 : /informative|educat|news/.test(use) ? -4 : 0
+    if (PERFORMS.test(about(v))) s += 3
+    if (READS.test(about(v))) s -= 4
+  }
   if (b.age !== 'child' && about(v).search(AUDIENCE) >= 0) s -= 8
   if (/advert|social|\bads?\b/.test(use)) s -= 8
 

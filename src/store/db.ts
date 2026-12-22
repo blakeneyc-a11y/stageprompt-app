@@ -50,8 +50,10 @@ async function use<T>(work: (db: IDBPDatabase<Schema>) => Promise<T>): Promise<T
 // ---- plays ----
 
 /** Most recently changed first. */
-export const listPlays = () => use(async db => (await db.getAll('plays')).sort((a, b) => b.updatedAt - a.updatedAt))
-export const getPlay = (id: string) => use(db => db.get('plays', id))
+/** Plays kept before parts could be doubled hold one name, not a list. */
+const upToDate = (p: Play): Play => (typeof p.me === 'string' ? { ...p, me: [p.me] } : p)
+export const listPlays = () => use(async db => (await db.getAll('plays')).map(upToDate).sort((a, b) => b.updatedAt - a.updatedAt))
+export const getPlay = (id: string) => use(async db => { const p = await db.get('plays', id); return p && upToDate(p) })
 /** Stored exactly as given: the caller sets updatedAt. */
 export const savePlay = (play: Play) => use(async db => { await db.put('plays', play) })
 

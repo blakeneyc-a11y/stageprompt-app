@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { countWords } from '../core/practice'
-import { isLine, spoken, type Play } from '../core/types'
+import type { Play } from '../core/types'
 import { importFile } from '../store/backup'
 import { keepStorage, savePlay } from '../store/db'
-import { gel } from './gels'
+import { Who } from './cast'
 import { go, playPath, plural, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note } from './kit'
+import { Mouth } from './mouth'
 import type { SavedRead, ScriptInput } from '../importer'
 
 type Step =
@@ -39,10 +40,10 @@ export function Add() {
     try {
       if (/\.(json|zip|play)$/i.test(file.name)) {
         setStep({ at: 'reading', message: 'Opening your play', fraction: .5 })
-        const play = await importFile(file)
+        const play = await importFile(file, { onProgress: (done, total) => { if (total > 40) setStep({ at: 'reading', message: 'Unpacking the voices', fraction: done / total }) } })
         void keepStorage()
         if (!here.current) return
-        return play.me ? go(playPath(play.id), true) : setStep({ at: 'who', play, warnings: [] })
+        return play.me?.length ? go(playPath(play.id), true) : setStep({ at: 'who', play, warnings: [] })
       }
       setStep({ at: 'reading', message: 'Opening the script', fraction: .05 })
       const { openSource, estimateCost } = await importer()
@@ -96,7 +97,7 @@ export function Add() {
           <button type="button" className={`drop ${over ? 'over' : ''}`} onClick={() => picker.current?.click()}
             onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
             onDrop={e => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) void take(f) }}>
-            <Icon name="plus" size={40} /><b>Choose a file</b><span>PDF (scans are fine), Word, text, or a play file saved from OffBook</span>
+            <Icon name="plus" size={40} /><b>Choose a file</b><span>PDF (scans are fine), Word, text, or a play file from OffBook</span>
           </button>
           <input ref={picker} type="file" hidden aria-label="Script file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void take(f) }} />
           <Btn icon="type" onClick={() => setPasting(true)}>Paste text instead</Btn>
@@ -116,8 +117,8 @@ export function Add() {
           <div className="choices">
             <article>
               <h2>Have Claude read it</h2>
-              <p>Claude Opus 5.6 goes through every page. It sorts lines from directions, works out what each character sounds like, and splits long acts into sections you can rehearse. Best for scans.</p>
-              <p className="muted">About ${step.cost.toFixed(2)} on your Anthropic account. A full play takes several minutes.</p>
+              <p>Claude Opus 5.6 goes through every page. It sorts lines from directions, works out what each character sounds like, and splits long acts into sections you can rehearse. Then it writes an acting note for each line, so the voices play the scene. Best for scans.</p>
+              <p className="muted">About ${step.cost.toFixed(2)} on your Anthropic account. Up to twice that when each scanned sheet holds two pages. A full play takes several minutes.</p>
               {keys.anthropic ? <Btn kind="main" onClick={() => void read(step.input, 'claude')}>Read it with Claude</Btn> : <p><a href="#/settings" onClick={() => { parked = step }}>Add your Anthropic key</a> to use this.</p>}
             </article>
             <article>
@@ -132,6 +133,7 @@ export function Add() {
 
       {step.at === 'reading' && (
         <section className="reading" aria-live="polite">
+          <Mouth open={.3} talk />
           <p className="lead">{step.message}</p>
           <Bar pct={step.fraction * 100} label="Reading the script" />
           {step.spent !== undefined && step.spent > 0 && <p className="muted small">About ${step.spent.toFixed(2)} so far. Keep this page open.</p>}
@@ -139,22 +141,7 @@ export function Add() {
         </section>
       )}
 
-      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={id => { savePlay({ ...step.play, me: id, updatedAt: Date.now() }).then(() => go(playPath(step.play.id), true), () => setProblem('That couldn’t be saved. This device may be out of room.')) }} />}
+      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={ids => { savePlay({ ...step.play, me: ids, updatedAt: Date.now() }).then(() => go(playPath(step.play.id), true), () => setProblem('That couldn’t be saved. This device may be out of room.')) }} />}
     </div>
-  )
-}
-
-export function Who({ play, warnings, onPick }: { play: Play; warnings: string[]; onPick: (id: string) => void }) {
-  const count = (id: string) => play.scenes.reduce((n, s) => n + s.items.filter(i => isLine(i) && i.who.includes(id) && spoken(i)).length, 0)
-  const rows = play.characters.map(c => ({ c, n: count(c.id) })).filter(r => r.n).sort((a, b) => b.n - a.n)
-  return (
-    <>
-      <ul className="who">
-        {rows.map(({ c, n }) => (
-          <li key={c.id}><button type="button" style={{ '--gel': gel(c.colour) } as CSSProperties} onClick={() => onPick(c.id)}><b>{c.name}</b><span>{plural(n, 'line')}</span></button></li>
-        ))}
-      </ul>
-      {!!warnings.length && <Note><b>Worth a look before you learn from it</b><ul>{warnings.slice(0, 8).map((w, i) => <li key={i}>{w}</li>)}</ul></Note>}
-    </>
   )
 }

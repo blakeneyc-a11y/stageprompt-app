@@ -1,6 +1,6 @@
 /** How lines are broken up, hidden, scheduled and counted. */
 import { ARTICLES, FUNCTION, PRONOUNS, SOFT } from './words'
-import { isLine, spoken, type Attempt, type Item, type LineItem, type LineProgress, type Play, type Scene } from './types'
+import { isLine, isMine, spoken, type Attempt, type Item, type LineItem, type LineProgress, type Play, type Scene } from './types'
 
 // ---- breaking a speech into phrases ----
 
@@ -142,8 +142,8 @@ export function pickCues(lines: LineItem[], progress: Map<string, LineProgress>,
 
 export const countWords = (text: string) => text.match(WORD)?.length ?? 0
 
-export const myLines = (scene: Scene, me: string | undefined): LineItem[] =>
-  me ? scene.items.filter(isLine).filter(l => l.who.includes(me) && spoken(l)) : []
+export const myLines = (scene: Scene, me: string[] | undefined): LineItem[] =>
+  scene.items.filter(i => isMine(i, me)).filter(l => spoken(l))
 
 export type Speech = { scene: Scene; line: LineItem; words: number }
 export const LONG_SPEECH = 40
@@ -151,7 +151,7 @@ export const speeches = (play: Play): Speech[] =>
   play.scenes.flatMap(scene => myLines(scene, play.me).map(line => ({ scene, line, words: countWords(spoken(line)) }))).filter(s => s.words >= LONG_SPEECH)
 
 export type SceneStats = { lines: number; solid: number; shaky: number; learning: number; new: number; /** 0–100; 100 only when every line is solid */ pct: number }
-export function sceneStats(scene: Scene, me: string | undefined, progress: Map<string, LineProgress>): SceneStats {
+export function sceneStats(scene: Scene, me: string[] | undefined, progress: Map<string, LineProgress>): SceneStats {
   const s: SceneStats = { lines: 0, solid: 0, shaky: 0, learning: 0, new: 0, pct: 0 }
   let sum = 0
   for (const line of myLines(scene, me)) {
@@ -168,7 +168,7 @@ export function sceneStats(scene: Scene, me: string | undefined, progress: Map<s
  * What to play before asking for a line: the last thing someone else says, plus the line before it when that cue is
  * too short to place ("Yes."). When my own line comes straight before, it is included last, or the cue would lead to the wrong line.
  */
-export function cueFor(scene: Scene, lineId: string, me?: string): Item[] {
+export function cueFor(scene: Scene, lineId: string, me?: string[]): Item[] {
   const at = scene.items.findIndex(i => i.id === lineId)
   const target = scene.items[at]
   if (!target || !isLine(target)) return []
@@ -179,7 +179,7 @@ export function cueFor(scene: Scene, lineId: string, me?: string): Item[] {
     const dir = before.filter(i => !isLine(i)).pop()
     return dir ? [dir] : []
   }
-  const own = last.who.every(w => me ? w === me : target.who.includes(w))
+  const own = last.who.every(w => me ? me.includes(w) : target.who.includes(w))
   const wantsTwo = own || countWords(spoken(last)) <= 3
   return wantsTwo ? lines.slice(-2) : [last]
 }

@@ -8,7 +8,7 @@ const D = (text: string) => ({ id: `d${++n}`, kind: 'dir' as const, text })
 const brief = { gender: 'neutral' as const, age: 'middle' as const, traits: [] }
 function make(items: Scene['items']) {
   const scene: Scene = { id: 's', title: 'Test', items }
-  const play: Play = { id: 'p', title: 'P', me: 'ned', characters: [{ id: 'ned', name: 'Ned', brief, colour: 0 }, { id: 'ada', name: 'Ada', brief, colour: 1 }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
+  const play: Play = { id: 'p', title: 'P', me: ['ned'], characters: [{ id: 'ned', name: 'Ned', brief, colour: 0 }, { id: 'ada', name: 'Ada', brief, colour: 1 }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
   return { scene, play }
 }
 /** A stage where the actor's replies come from a script. */

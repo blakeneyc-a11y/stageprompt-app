@@ -2,31 +2,36 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type { Age, Gender, Play, VoiceBrief } from '../core/types'
 import { type CastEntry, type RawItem, type Section, assemble, mergeChunks, unpaged } from './assemble'
 import { check } from './check'
+import { type Notes, directPlay, notesCost, withNotes, withoutNotes } from './direct'
 import { ScriptError } from './errors'
-import { type ScriptInput, type Source, extractPages, openSource, planParts } from './files'
+import { type ScriptInput, type Sheets, type Source, extractPages, openSource, planParts } from './files'
+import { DOLLARS_IN, DOLLARS_OUT } from './price'
 import { type Attachment, type Request, PROMPT_VERSION, chunkRequest, sectionRequest, surveyRequest } from './prompts'
 import { looksLikeSidesList, proposeSections, quickItems, sidesListError, titleFromFile, withoutFurniture } from './quick'
 
 export { CHUNK_SCHEMA, MODEL, SECTION_SCHEMA, SURVEY_SCHEMA, chunkRequest, sectionRequest, surveyRequest } from './prompts'
 
 const PAGES_PER_PART = 9
+/** A sheet of two script pages is twice the typing. */
+const SHEETS_PER_PART = 5
 const AT_ONCE = 3
-const DOLLARS_IN = 4 / 1e6, DOLLARS_OUT = 20 / 1e6
 
 export type Survey = {
   title: string; author?: string; from: number; to: number; conventions: string
   characters: CastEntry[]; narrator: VoiceBrief
+  /** Set when the pages have to be turned or cut in two before they can be read. Page numbers always mean sheets of the file. */
+  sheets?: Sheets
 }
 type Part = { items: RawItem[]; /** Claude couldn't read this one, so the rules did. */ rough?: boolean }
 
 /** Everything paid for so far. Plain JSON: store it, and pass it back as `resume` to carry on. */
-export type SavedRead = { key: string; survey?: Survey; parts: Record<string, Part>; sections?: Section[]; spent: number }
+export type SavedRead = { key: string; survey?: Survey; parts: Record<string, Part>; sections?: Section[]; /** By item id. */ acting?: Notes; spent: number }
 
 export type ReadProgress = {
-  stage: 'opening' | 'survey' | 'reading' | 'sections' | 'checking' | 'done'
+  stage: 'opening' | 'survey' | 'reading' | 'sections' | 'checking' | 'acting' | 'done'
   /** 0 to 1 across the whole job. */
   fraction: number
-  /** Parts of the script read so far. */
+  /** Parts of the script read so far, or while the cast get their notes, requests answered. */
   done: number
   total: number
   /** Dollars used so far, counting earlier attempts that were resumed. */
@@ -41,21 +46,28 @@ export type ReadOptions = {
   onChunk?: (saved: SavedRead) => void
   resume?: SavedRead
   signal?: AbortSignal
+  /** False skips the acting notes. */
+  acting?: boolean
 }
 
-/** Rough price in dollars. Give pages for a PDF, or characters for text. */
-export function estimateCost(size: { pages?: number; chars?: number }): number {
-  const pages = size.pages ?? (size.chars ?? 0) / 1500
+/** Rough price in dollars, acting notes included. Give pages for a PDF, or characters for text. */
+export function estimateCost(size: { pages?: number; chars?: number; /** Two script pages to a sheet. */ twoUp?: boolean; acting?: boolean }): number {
+  const pages = size.pages !== undefined ? size.pages * (size.twoUp ? 2 : 1) : (size.chars ?? 0) / 1500
   const perPageIn = size.pages ? 2600 : 550
   const input = pages * perPageIn * (1 + 1 / PAGES_PER_PART) + pages * 600 + (pages / PAGES_PER_PART) * 1500 + 4000
   const output = pages * 800 + 6000
-  return Math.round((input * DOLLARS_IN + output * DOLLARS_OUT) * 100) / 100
+  // About 18 speeches and 200 words to a page.
+  const notes = size.acting === false ? 0 : notesCost({ lines: pages * 18, words: pages * 200, requests: Math.ceil((pages * 18) / 110), shared: 2500 })
+  return Math.round((input * DOLLARS_IN + output * DOLLARS_OUT + notes) * 100) / 100
 }
 
 /** Reads a whole script with Claude. Throws ScriptError with a message fit to show. */
 export async function readScript(input: ScriptInput, opts: ReadOptions): Promise<{ play: Play; warnings: string[] }> {
   const { signal } = opts
-  const say = (p: ReadProgress) => opts.onProgress?.(p)
+  const acting = opts.acting !== false
+  // The notes take the last quarter of the bar.
+  const reading = acting ? 0.75 : 1
+  const say = (p: ReadProgress) => opts.onProgress?.(p.stage === 'acting' || p.stage === 'done' ? p : { ...p, fraction: p.fraction * reading })
   if (!opts.apiKey?.trim()) throw new ScriptError('key', 'Add your Anthropic key in Settings first.')
   say({ stage: 'opening', fraction: 0, done: 0, total: 0, spent: opts.resume?.spent ?? 0, message: 'Opening the script' })
   const source = await openSource(input)
@@ -80,9 +92,10 @@ export async function readScript(input: ScriptInput, opts: ReadOptions): Promise
   if (!saved.survey) {
     say({ stage: 'survey', fraction: 0.02, done: 0, total: 0, spent: saved.spent, message: 'Meeting the characters' })
     const pages = surveyPages(source.pages)
-    const attachment: Attachment = source.hasText || byText ? { lines: source.lines } : { pdf: base64(await cutPages(source, pages)), pages }
+    const seen = !source.hasText && !byText
+    const attachment: Attachment = !seen ? { lines: source.lines } : { pdf: base64(await cutPages(source, pages)), pages }
     const request = surveyRequest({ name: source.name, pages: source.pages, paged: source.paged, scanned: source.scanned, attachment })
-    const survey = () => call(request, json => readSurvey(json, source))
+    const survey = () => call(request, json => readSurvey(json, source, seen))
     saved.survey = await survey().catch(e => {
       if (e instanceof Unusable && e.reason === 'malformed') return survey()
       throw e
@@ -97,8 +110,9 @@ export async function readScript(input: ScriptInput, opts: ReadOptions): Promise
   const survey = saved.survey
 
   // ----- the script itself, a few parts at a time
-  const parts = planParts(survey.from, survey.to, PAGES_PER_PART, 1)
+  const parts = planParts(survey.from, survey.to, survey.sheets?.twoUp ? SHEETS_PER_PART : PAGES_PER_PART, 1)
   const total = parts.length
+  const twoUp = survey.sheets?.twoUp ?? false
   const streamed = new Map<number, number>()
   const finished = () => parts.filter(p => saved.parts[p.from]).length
   const report = () => {
@@ -111,18 +125,18 @@ export async function readScript(input: ScriptInput, opts: ReadOptions): Promise
   }
   const readPart = async (from: number, to: number, context: number, slot: number, again = true): Promise<Part> => {
     const pages = Array.from({ length: to - from + 1 + context }, (_, n) => from - context + n)
-    const pdf = byText ? undefined : await cutPages(source, pages)
+    const pdf = byText ? undefined : await cutPages(source, pages, survey.sheets)
     const attachment: Attachment = pdf ? { pdf: base64(pdf), pages } : { lines: source.lines.filter(l => l.page >= pages[0] && l.page <= to) }
     if ('lines' in attachment && !attachment.lines.length) return { items: [] }
     const request = chunkRequest({
-      from, to, context, scanned: source.scanned, conventions: survey.conventions, attachment,
+      from, to, context, scanned: source.scanned, twoUp, conventions: survey.conventions, attachment,
       characters: survey.characters.map(c => ({ name: c.name, aliases: c.aliases ?? [] })),
     })
-    const expect = (to - from + 1) * 2600
+    const expect = (to - from + 1) * (twoUp ? 5200 : 2600)
     try {
       // A request may be 32 MB, and base64 adds a third.
       if (pdf && pdf.length > 23e6) throw new Unusable('long')
-      return { items: await call(request, json => fixPages(readChunk(json), from, to, context), chars => { streamed.set(slot, chars / expect); report() }) }
+      return { items: await call(request, json => fixPages(readChunk(json), from, to, context, twoUp), chars => { streamed.set(slot, chars / expect); report() }) }
     } catch (e) {
       if (!(e instanceof Unusable)) throw e
       // Too long, declined or malformed. Smaller pieces usually get through, and lose less if one doesn't.
@@ -136,21 +150,13 @@ export async function readScript(input: ScriptInput, opts: ReadOptions): Promise
     }
   }
 
-  const queue = parts.filter(p => !saved.parts[p.from])
-  let failure: unknown
   report()
-  await Promise.all(Array.from({ length: Math.min(AT_ONCE, queue.length) }, async (_, slot) => {
-    // After a failure, calls under way are left to finish because they are already paid for.
-    for (let p = queue.shift(); p && !failure; p = queue.shift()) {
-      try {
-        saved.parts[p.from] = await readPart(p.from, p.to, p.context, slot)
-        keep()
-      } catch (e) { failure ??= e }
-      streamed.delete(slot)
-      report()
-    }
-  }))
-  if (failure) throw failure
+  await fewAtOnce(parts.filter(p => !saved.parts[p.from]), async (p, slot) => {
+    try {
+      saved.parts[p.from] = await readPart(p.from, p.to, p.context, slot)
+      keep()
+    } finally { streamed.delete(slot); report() }
+  })
 
   const items = mergeChunks(parts.map(p => ({ from: p.from, to: p.to, items: saved.parts[p.from].items })))
   if (!items.some(i => i.kind === 'line')) throw new ScriptError('not_a_script', 'Claude found no speeches in that file.')
@@ -178,26 +184,64 @@ export async function readScript(input: ScriptInput, opts: ReadOptions): Promise
     source: { file: source.name, readBy: 'claude', at: Date.now() },
   })
   const checked = check(unpaged(made.play, source.paged), { ...source, lines: withoutFurniture(source.lines, source.paged) }, { pages: survey })
+  warnings.push(...made.warnings, ...checked.warnings)
+
+  // ----- acting notes
+  let play = checked.play
+  if (acting) {
+    // Item ids are counted off in order, so they come out the same each time the same reading is put together.
+    const before = saved.spent
+    let why = ''
+    try {
+      await directPlay(withNotes(play, saved.acting ?? {}), {
+        apiKey: opts.apiKey, signal,
+        onPart: notes => { saved.acting = { ...saved.acting, ...notes } },
+        onProgress: p => {
+          saved.spent = before + p.spent
+          if (saved.acting) keep()
+          say({ stage: 'acting', done: p.done, total: p.total, spent: saved.spent, fraction: 0.75 + 0.24 * p.fraction, message: 'Giving the cast their notes' })
+        },
+      })
+    } catch (e) {
+      if (signal?.aborted) throw e
+      if (e instanceof ScriptError) why = ` ${e.message}`
+    }
+    play = withNotes(play, saved.acting ?? {})
+    const bare = withoutNotes(play)
+    if (bare) warnings.push(`${bare === 1 ? 'One line has' : `${bare} lines have`} no acting notes yet, so the voices will read ${bare === 1 ? 'it' : 'them'} plainly.${why}`)
+  }
   say({ stage: 'done', fraction: 1, done: total, total, spent: saved.spent, message: 'Ready' })
-  return { play: checked.play, warnings: [...warnings, ...made.warnings, ...checked.warnings] }
+  return { play, warnings }
 }
 
 // ---------- calling Claude ----------
 
+/** Runs a few jobs at a time. After a failure, calls under way are left to finish because they are already paid for. */
+export async function fewAtOnce<T>(jobs: T[], run: (job: T, slot: number) => Promise<void>): Promise<void> {
+  const queue = [...jobs]
+  let failed = false, failure: unknown
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, queue.length) }, async (_, slot) => {
+    while (queue.length && !failed) {
+      try { await run(queue.shift()!, slot) } catch (e) { if (!failed) failure = e; failed = true }
+    }
+  }))
+  if (failed) throw failure
+}
+
 /** The call went through but its answer can't be used. */
-class Unusable extends Error {
+export class Unusable extends Error {
   constructor(readonly reason: 'refused' | 'long' | 'malformed') { super(reason) }
 }
 
 let sdk: typeof import('@anthropic-ai/sdk') | undefined
-async function connect(apiKey: string): Promise<Anthropic> {
+export async function connect(apiKey: string): Promise<Anthropic> {
   sdk ??= await import('@anthropic-ai/sdk')
   // The key is the user's own and stays on their device, which is the case this switch is for.
   return new sdk.default({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 3 })
 }
 
 /** Answers that can't be used come back as an error with their price, since they cost the same. */
-async function ask<T>(client: Anthropic, request: Request, read: (json: unknown) => T, signal?: AbortSignal, onText?: (chars: number) => void): Promise<{ value: T | Error; usage: number }> {
+export async function ask<T>(client: Anthropic, request: Request, read: (json: unknown) => T, signal?: AbortSignal, onText?: (chars: number) => void): Promise<{ value: T | Error; usage: number }> {
   let message: Anthropic.Beta.BetaMessage
   try {
     signal?.throwIfAborted()
@@ -222,7 +266,7 @@ async function ask<T>(client: Anthropic, request: Request, read: (json: unknown)
 function friendly(e: unknown, signal?: AbortSignal): unknown {
   if (!sdk) return e
   const cause = { cause: e }
-  if (signal?.aborted || e instanceof sdk.APIUserAbortError) return new ScriptError('cancelled', 'Reading stopped. What’s done so far is kept.', cause)
+  if (signal?.aborted || e instanceof sdk.APIUserAbortError) return new ScriptError('cancelled', 'Stopped. What’s done so far is kept.', cause)
   if (e instanceof sdk.AuthenticationError) return new ScriptError('key', 'Anthropic didn’t accept that key. Check it in Settings.', cause)
   if (e instanceof sdk.PermissionDeniedError) return new ScriptError('key', 'That key isn’t allowed to use Claude Opus 5.6. Check its permissions in the Claude Console.', cause)
   if (e instanceof sdk.RateLimitError) return new ScriptError('busy', 'Your Anthropic account has hit its limit for now. Wait a minute, then carry on from where it stopped.', cause)
@@ -263,21 +307,31 @@ function readBrief(v: Obj): VoiceBrief {
   }
 }
 
-function readSurvey(json: unknown, source: Source): Survey {
+/** `seen` when Claude had the pages themselves: from text it can't know how they sit. */
+function readSurvey(json: unknown, source: Source, seen: boolean): Survey {
   if (!isObj(json) || !isObj(json.narrator)) throw new Error('not a survey')
   if (json.kind === 'passage_list') throw sidesListError()
   if (json.kind === 'other') throw new ScriptError('not_a_script', 'Claude found no dialogue in that file. Is it the right one?')
   const page = (v: unknown, other: number) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= source.pages ? (v as number) : other)
   let from = page(json.first_page, 1), to = page(json.last_page, source.pages)
   if (to < from) { from = 1; to = source.pages }
+  const sheets = seen ? readSheets(json) : undefined
   return {
+    ...(sheets && { sheets }),
     title: str(json.title), ...(str(json.author) && { author: str(json.author) }), from, to, conventions: str(json.conventions),
     characters: arr(json.characters).filter(isObj).filter(c => str(c.name)).map(c => ({
       name: str(c.name), aliases: arr(c.aliases).map(str).filter(Boolean),
-      ...(str(c.description) && { description: str(c.description) }), brief: readBrief(c),
+      ...(str(c.description) && { description: str(c.description) }), ...(str(c.played_by) && { playedBy: str(c.played_by) }), brief: readBrief(c),
     })),
     narrator: readBrief(json.narrator),
   }
+}
+
+export function readSheets(v: Record<string, unknown>): Sheets | undefined {
+  const turn = ([90, 180, 270] as const).find(t => t === v.turn) ?? 0
+  const twoUp = v.two_up === true
+  const fold = Number(v.fold)
+  return turn || twoUp ? { turn, twoUp, fold: fold >= 30 && fold <= 70 ? fold / 100 : 0.5 } : undefined
 }
 
 export function readChunk(json: unknown): RawItem[] {
@@ -300,11 +354,14 @@ export function readChunk(json: unknown): RawItem[] {
 }
 
 /** Pages counted from the front of the attachment, or read off the paper, would make good lines look like strays. */
-export function fixPages(items: RawItem[], from: number, to: number, context: number): RawItem[] {
-  const fits = (shift: number) => items.filter(i => i.page === undefined || (i.page + shift >= from && i.page + shift <= to)).length
-  if (!items.length || fits(0) >= items.length * 0.6) return items
+export function fixPages(items: RawItem[], from: number, to: number, context: number, twoUp = false): RawItem[] {
   const shift = from - context - 1
-  if (fits(shift) >= items.length * 0.6) return items.map(i => (i.page === undefined ? i : { ...i, page: i.page + shift }))
+  const ways = [(p: number) => p, (p: number) => p + shift, ...(twoUp ? [(p: number) => Math.ceil(p / 2) + shift] : [])]
+  for (const way of ways) {
+    const fits = items.filter(i => i.page === undefined || (way(i.page) >= from && way(i.page) <= to)).length
+    if (fits < items.length * 0.6) continue
+    return way === ways[0] ? items : items.map(i => (i.page === undefined ? i : { ...i, page: way(i.page) }))
+  }
   return items.map(({ page: _, ...i }) => i as RawItem)
 }
 
@@ -372,9 +429,9 @@ export function surveyPages(pages: number, max = 40): number[] {
   return [...new Set([...Array.from({ length: front }, (_, i) => i + 1), ...middle, ...Array.from({ length: back }, (_, i) => pages - back + 1 + i)])].sort((a, b) => a - b)
 }
 
-const cutPages = async (source: Source, pages: number[]) => {
+const cutPages = async (source: Source, pages: number[], sheets?: Sheets) => {
   try {
-    return await extractPages(source.bytes, pages)
+    return await extractPages(source.bytes, pages, sheets)
   } catch (cause) {
     throw new ScriptError('broken', 'The pages in that PDF wouldn’t come apart. Open it, print it to a new PDF, then add that one.', { cause })
   }

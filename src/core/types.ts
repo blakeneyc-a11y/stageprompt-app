@@ -14,6 +14,13 @@ export type LineItem = {
   flag?: string
   /** Cut from this production: stays visible in the script, skipped everywhere else. */
   cut?: boolean
+  /**
+   * How the voice should perform it: the spoken words again, with acting notes in [square brackets] where the delivery
+   * changes. "[brightly, covering] Fine. [short pause] Why wouldn't I be?" Ignored when its words no longer match the line's.
+   */
+  acting?: string
+  /** Goes up when they ask for another take of this line, so the voice records it afresh. */
+  take?: number
 }
 export type DirItem = { id: string; kind: 'dir'; text: string; page?: number; flag?: string; cut?: boolean }
 export type Item = LineItem | DirItem
@@ -70,6 +77,8 @@ export type Character = {
   voice?: CastVoice
   /** Index into the gel palette. Stable for the life of the play. */
   colour: number
+  /** Who doubles this part, as the script says: "Actor Four". Everyone with the same one is played by the same person. */
+  track?: string
 }
 
 export type Play = {
@@ -80,8 +89,8 @@ export type Play = {
   scenes: Scene[]
   /** Voice for stage directions. */
   narrator: { brief: VoiceBrief; voice?: CastVoice }
-  /** The character the person is playing. */
-  me?: string
+  /** The characters the person is playing: usually one, more when parts are doubled. */
+  me?: string[]
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }
   createdAt: number
   updatedAt: number
@@ -99,6 +108,8 @@ export type Settings = {
   voiceModel: VoiceModel
   /** Read stage directions aloud in the narrator's voice. */
   readDirections: boolean
+  /** How far the voices go: a plain read, acted from the notes, or bigger and less predictable. */
+  acting: 'plain' | 'acted' | 'big'
   /** 0.75 – 1.5 */
   speed: number
   /** How long a pause may last before the app decides the line is over, in ms. */
@@ -108,9 +119,10 @@ export type Settings = {
   strict: 'word' | 'sense'
 }
 export const DEFAULT_SETTINGS: Settings = {
-  voiceModel: 'eleven_v4', readDirections: false, speed: 1, patience: 1000, listenWith: 'auto', strict: 'word',
+  voiceModel: 'eleven_v4', readDirections: false, acting: 'acted', speed: 1, patience: 1000, listenWith: 'auto', strict: 'word',
 }
 
 export const spoken = (l: LineItem) => l.segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim()
 export const isLine = (i: Item): i is LineItem => i.kind === 'line'
+export const isMine = (i: Item, me: string[] | undefined): i is LineItem => i.kind === 'line' && !!me && i.who.some(w => me.includes(w))
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)

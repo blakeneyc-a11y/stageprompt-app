@@ -12,6 +12,7 @@ function cleanSettings(v: unknown): Settings {
   const s = (v && typeof v === 'object' ? v : {}) as Partial<Record<keyof Settings, unknown>>, d = DEFAULT_SETTINGS
   return {
     voiceModel: among(s.voiceModel, ['eleven_v4', 'eleven_v4_turbo'], d.voiceModel),
+    acting: s.acting === 'plain' || s.acting === 'big' ? s.acting : d.acting,
     readDirections: typeof s.readDirections === 'boolean' ? s.readDirections : d.readDirections,
     speed: within(s.speed, .75, 1.5, d.speed),
     patience: within(s.patience, 300, 10000, d.patience),

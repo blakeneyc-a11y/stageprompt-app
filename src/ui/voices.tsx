@@ -1,13 +1,15 @@
 /** Who sounds like what: automatic casting, and changing it by hand. */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { Age, CastVoice, Character, Gender, Play, VoiceBrief } from '../core/types'
+import type { Age, CastVoice, Character, Gender, Item, Play, VoiceBrief } from '../core/types'
 import { asStaged } from '../core/practice'
 import { isLine, spoken } from '../core/types'
+import { estimateDirecting, withNotes, withoutNotes } from '../importer/direct'
 import { applyCast, candidates, castPlay } from '../voice/casting'
 import { planScene } from '../voice/lineaudio'
 import { gel, PLAIN } from './gels'
-import { lineAudio, voiceKit, useKeys, useSettings } from './hooks'
-import { Btn, Icon, Note, Segmented, Sheet } from './kit'
+import { lipsFor, Mouth, type Lips } from './mouth'
+import { lineAudio, plural, voiceKit, useKeys, useSettings, useWakeLock } from './hooks'
+import { Bar, Btn, Icon, Note, Segmented, Sheet } from './kit'
 import { Ready } from './scene'
 import { player } from './theatre'
 
@@ -60,62 +62,72 @@ export function useCasting(play: Play | undefined, update: Update) {
 const AGES: Record<Age, string> = { child: 'a child', young: 'young', middle: 'middle-aged', old: 'older' }
 export const briefWords = (b: VoiceBrief) => [AGES[b.age], b.gender === 'neutral' ? '' : b.gender, b.accent, ...b.traits].filter(Boolean).join(', ')
 
-function sampleLine(play: Play, id?: string): string {
-  const items = play.scenes.flatMap(s => s.items)
-  if (!id) return items.flatMap(i => (i.kind === 'dir' && i.text.length > 40 ? [i.text] : []))[0]?.slice(0, 140) ?? 'The lights come up slowly.'
-  const all = items.filter(isLine).filter(l => l.who[0] === id).map(spoken)
-  return all.find(t => t.length > 35 && t.length < 110) ?? all[0]?.slice(0, 110) ?? 'Hello.'
-}
-
-export function Cast({ play, update, casting }: { play: Play; update: Update; casting: ReturnType<typeof useCasting> }) {
-  const keys = useKeys(), settings = useSettings()
-  const [open, setOpen] = useState<string>()
-  const [note, setNote] = useState('')
-  const [getting, setGetting] = useState<string>()
-  const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
+/** Hearing one line on its own, outside a scene. */
+export function useHear(play: Play) {
+  const settings = useSettings()
+  const [state, setState] = useState<{ id: string; at: 'fetching' | 'speaking' }>()
+  const [said, setSaid] = useState('')
   /** Only the last one asked for may speak, and none once they've left: a scene may have started. */
   const turn = useRef(0)
   useEffect(() => () => { turn.current++; player.stop() }, [])
-  const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string }[] = [
-    ...play.characters.map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description })),
-    { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN },
-  ]
-  async function hear(id: string) {
-    const mine = ++turn.current
-    setNote('')
+  async function hear(item: Item, id = item.id) {
+    const mine = ++turn.current, here = () => mine === turn.current
+    setSaid('')
     player.stop()
     player.unlock()
-    const text = sampleLine(play, id || undefined)
-    const item = id ? { id: 'try', kind: 'line' as const, who: [id], segs: [{ k: 'say' as const, t: text }] } : { id: 'try', kind: 'dir' as const, text }
-    const clip = planScene([item], { ...play, me: undefined }, { ...settings, readDirections: true })[0]
-    if (!clip) return
+    const plan = planScene([item], { ...play, me: undefined }, { ...settings, readDirections: !isLine(item) })
     try {
-      setGetting(id)
-      const blob = clip.voice ? await (voiceKit() ? lineAudio().ensure(clip) : lineAudio().saved(clip)) : undefined
-      if (mine !== turn.current) return
-      setGetting(undefined)
-      if (blob) await player.play(blob)
-      else await player.speak(clip.plain, clip.brief, clip.voiceIndex)
-    } catch (e) { if (mine === turn.current) { setNote((e as Error).message); setGetting(undefined) } }
+      for (const clip of plan) {
+        setState({ id, at: 'fetching' })
+        const blob = clip.voice ? await (voiceKit() ? lineAudio().ensure(clip) : lineAudio().saved(clip)) : undefined
+        if (!here()) return
+        setState({ id, at: 'speaking' })
+        if (blob) await player.play(blob)
+        else await player.speak(clip.plain, clip.brief, clip.voiceIndex)
+        if (!here()) return
+      }
+    } catch (e) { if (here()) setSaid((e as Error).message) }
+    if (here()) setState(undefined)
   }
+  return { hear, said, busy: state?.at === 'fetching', state }
+}
+
+function sampleItem(play: Play, id?: string): Item {
+  const items = play.scenes.flatMap(s => s.items)
+  if (!id) return { id: 'try', kind: 'dir', text: items.flatMap(i => (i.kind === 'dir' && i.text.length > 40 ? [i.text] : []))[0]?.slice(0, 140) ?? 'The lights come up slowly.' }
+  const all = items.filter(isLine).filter(l => l.who[0] === id && spoken(l) && !l.cut), fits = all.filter(l => spoken(l).length > 35 && spoken(l).length < 110)
+  // One with something to act, if there is one.
+  return fits.find(l => l.acting?.includes('[')) ?? fits[0] ?? all[0] ?? { id: 'try', kind: 'line', who: [id], segs: [{ k: 'say', t: 'Hello.' }] }
+}
+
+export function Cast({ play, update, casting }: { play: Play; update: Update; casting: ReturnType<typeof useCasting> }) {
+  const keys = useKeys()
+  const [open, setOpen] = useState<string>()
+  const { hear, said, state } = useHear(play)
+  const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
+  const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string; lips?: Lips; n?: number }[] = [
+    ...play.characters.map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour })),
+    { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN },
+  ]
   const row = rows.find(r => r.id === open)
   return (
     <section>
       {casting.busy && <Note>{casting.busy}</Note>}
       {casting.problem && <Note kind="warn">{casting.problem}</Note>}
-      {note && <Note kind="warn">{note}</Note>}
+      {said && <Note kind="warn">{said}</Note>}
       {!keys.elevenlabs && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
+      <Direction play={play} update={update} />
       <ul className="cast">
         {rows.map(r => (
           <li key={r.id} style={{ '--gel': r.colour } as CSSProperties}>
-            <div className="chip" />
+            <div className="tile">{r.lips ? <Mouth lips={r.lips} colour={r.n} talk={state?.id === r.id && state.at === 'speaking'} /> : <Icon name="book" size={34} />}</div>
             <div>
-              <h3>{r.name}{r.id && r.id === play.me ? <span className="you">you</span> : null}</h3>
+              <h3>{r.name}{r.id && play.me?.includes(r.id) ? <span className="you">you</span> : null}</h3>
               {r.about && <p>{r.about}</p>}
               <p className="muted small">Sounds {briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
               <div className="row">
-                <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(r.id)}>{getting === r.id ? 'Fetching…' : 'Hear a line'}</Btn>
+                <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(sampleItem(play, r.id || undefined), r.id)}>{state?.id === r.id && state.at === 'fetching' ? 'Fetching…' : 'Hear a line'}</Btn>
                 <Btn aria-label={`${keys.elevenlabs ? 'Change voice' : 'Edit description'} for ${r.name}`} onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
               </div>
             </div>
@@ -126,6 +138,40 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       <Ready play={staged} items={everything} includeMe={false} />
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
     </section>
+  )
+}
+
+/** Acting notes for a play that came without them, from Claude. */
+function Direction({ play, update }: { play: Play; update: Update }) {
+  const keys = useKeys(), bare = useMemo(() => withoutNotes(play), [play])
+  const [at, setAt] = useState<number>()
+  const [problem, setProblem] = useState('')
+  const stop = useRef<AbortController | undefined>(undefined)
+  useEffect(() => () => stop.current?.abort(), [])
+  useWakeLock(at !== undefined)
+  const all = useMemo(() => play.scenes.flatMap(s => s.items).filter(i => isLine(i) && !i.cut && spoken(i)).length, [play])
+  // A line or two changed since is not worth a fuss.
+  if (at === undefined && bare < Math.max(8, all * .05)) return null
+  const run = async () => {
+    const ctl = stop.current = new AbortController()
+    setProblem(''); setAt(0)
+    // Every part is saved as it lands, because it has been paid for.
+    let saved: Promise<unknown> = Promise.resolve()
+    try {
+      const { directPlay } = await import('../importer')
+      await directPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: notes => { saved = update(p => withNotes(p, notes)) } })
+    } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
+    await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))
+    setAt(undefined)
+  }
+  return (
+    <Note>
+      {at !== undefined ? <><p>Claude is working through the scenes, writing an acting note for each line.</p><Bar pct={at * 100} label="Writing acting notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
+        <><p><b>{bare >= all * .9 ? 'The voices have no acting notes yet.' : `${plural(bare, 'line')} have no acting notes.`}</b> Claude can go through the script and note how each line should be played, so the cast perform it. About ${estimateDirecting(play).toFixed(2)} on your Anthropic account.</p>
+          <div className="row">{keys.anthropic ? <Btn kind="main" onClick={() => void run()}>Direct the cast</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+    </Note>
   )
 }
 

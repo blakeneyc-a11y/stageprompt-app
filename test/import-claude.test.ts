@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { type ReadProgress, type SavedRead, chunkRequest, estimateCost, fixPages, readScript, readSections, surveyPages } from '../src/importer/claude'
-import { renderText } from '../src/importer/prompts'
-import type { RawItem } from '../src/importer/assemble'
+import { PDFDocument, StandardFonts, degrees } from 'pdf-lib'
+import type { LineItem } from '../src/core/types'
+import { type ReadProgress, type SavedRead, chunkRequest, estimateCost, fixPages, readScript, readSections, readSheets, surveyPages, surveyRequest } from '../src/importer/claude'
+import { type DirectProgress, type Notes, actingFits, directPlay, estimateDirecting, withNotes, withoutNotes } from '../src/importer/direct'
+import { extractPages } from '../src/importer/files'
+import { notesRequest, renderText } from '../src/importer/prompts'
+import { type RawItem, assemble } from '../src/importer/assemble'
 import { type Row, char, lines, makePdf, outline } from './import-helpers'
 
 type Body = { model: string; stream: boolean; max_tokens: number; fallbacks: unknown; thinking: unknown; system: string; output_config: { effort: string; format: { type: string; schema: { properties: Record<string, unknown> } } }; messages: { content: { type: string; text?: string; source?: { data: string } }[] }[] }
-type Kind = 'survey' | 'chunk' | 'sections'
+type Kind = 'survey' | 'chunk' | 'sections' | 'notes'
 type Call = { kind: Kind; body: Body; headers: Headers; from: number; to: number; prompt: string }
 type Answer = { json?: unknown; stop?: string; status?: number; error?: { type: string; message: string }; network?: boolean }
 
@@ -18,7 +22,7 @@ function pretend(answer: (c: Call, n: number) => Answer | Promise<Answer>) {
     const props = Object.keys(body.output_config.format.schema.properties)
     const prompt = body.messages[0].content.at(-1)!.text!
     const m = /Transcribe pages? (\d+)(?: to (\d+))?/.exec(prompt)
-    const call: Call = { kind: props.includes('narrator') ? 'survey' : props.includes('continues') ? 'chunk' : 'sections', body, headers: new Headers(init.headers), from: Number(m?.[1]), to: Number(m?.[2] ?? m?.[1]), prompt }
+    const call: Call = { kind: props.includes('narrator') ? 'survey' : props.includes('continues') ? 'chunk' : props.includes('notes') ? 'notes' : 'sections', body, headers: new Headers(init.headers), from: Number(m?.[1]), to: Number(m?.[2] ?? m?.[1]), prompt }
     calls.push(call)
     const a = await answer(call, calls.length)
     if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -56,7 +60,7 @@ const script = () => makePdf(Array.from({ length: LAST }, (_, i): Row[] => {
   ]
 }))
 const survey = {
-  kind: 'script', title: 'The Lost Property Office', author: 'Ann Vole', first_page: 2, last_page: LAST, conventions: 'Names in capitals above the speech.',
+  kind: 'script', turn: 0, two_up: false, fold: 50, title: 'The Lost Property Office', author: 'Ann Vole', first_page: 2, last_page: LAST, conventions: 'Names in capitals above the speech.',
   characters: [
     { name: 'Miss Ash', aliases: ['MISS ASH', 'ASH'], description: 'Runs the office.', gender: 'female', age: 'old', accent: 'Scottish', traits: ['dry', 'brisk'], evidence: '“Miss”' },
     { name: 'Bo', aliases: ['BO'], description: 'Has lost something.', gender: 'neutral', age: 'young', accent: null, traits: ['anxious'], evidence: 'short, unfinished sentences' },
@@ -79,11 +83,14 @@ const chunk = (from: number, to: number) => {
   return { continues, items }
 }
 const sections = { sections: [{ start: 1, title: 'Miss Ash guards the anchor', summary: 'She will not give it up.' }, { start: 20, title: 'Bo wants the engine', summary: 'Bo asks again.' }, { start: 41, title: 'The office reopens', summary: 'A new day.' }] }
-const honest = (c: Call): Answer => ({ json: c.kind === 'survey' ? survey : c.kind === 'chunk' ? chunk(c.from, c.to) : sections })
+/** Gives every line it is shown the same note. */
+const rowsOf = (c: Call) => [.../<script>\n([\s\S]*)\n<\/script>/.exec(c.body.messages[0].content[0].text!)![1].matchAll(/^\[(\w+)\] [^:]+: (.*)$/gm)].map(m => ({ id: m[1], text: m[2] }))
+const noted = (c: Call) => ({ notes: rowsOf(c).map(r => ({ id: r.id, acting: `[briskly] ${r.text}` })) })
+const honest = (c: Call): Answer => ({ json: c.kind === 'survey' ? survey : c.kind === 'chunk' ? chunk(c.from, c.to) : c.kind === 'notes' ? noted(c) : sections })
 
 const read = async (over: Partial<Parameters<typeof readScript>[1]> = {}, bytes?: Uint8Array) => {
   const saves: SavedRead[] = [], progress: ReadProgress[] = []
-  const run = readScript({ name: 'lost.pdf', bytes: bytes ?? await script() }, { apiKey: 'sk-test', onChunk: s => saves.push(s), onProgress: p => progress.push(p), ...over })
+  const run = readScript({ name: 'lost.pdf', bytes: bytes ?? await script() }, { apiKey: 'sk-test', onChunk: s => saves.push(s), onProgress: p => progress.push(p), acting: false, ...over })
   return { run, saves, progress }
 }
 
@@ -146,8 +153,11 @@ describe('reading a whole script', () => {
       visit(o.items); visit(o.anyOf)
       calls.push(o)
     }
-    const r = chunkRequest({ from: 1, to: 2, context: 0, scanned: false, conventions: '', characters: [], attachment: { lines: [] } })
-    visit((r.output_config!.format as { schema: unknown }).schema)
+    for (const r of [
+      chunkRequest({ from: 1, to: 2, context: 0, scanned: false, conventions: '', characters: [], attachment: { lines: [] } }),
+      surveyRequest({ name: 'x', pages: 2, paged: true, scanned: true, attachment: { pdf: '', pages: [1, 2] } }),
+      notesRequest({ title: 'x', cast: [], scenes: [], before: [], rows: [] }),
+    ]) visit((r.output_config!.format as { schema: unknown }).schema)
     expect(calls.length).toBeGreaterThan(5)
   })
 
@@ -155,7 +165,7 @@ describe('reading a whole script', () => {
     const calls = pretend(c => c.kind === 'survey' ? { json: { ...survey, first_page: 1, last_page: 1 } }
       : c.kind === 'chunk' ? { json: { continues: false, items: [spoken(1, 'Bo', 'Is this yours?'), spoken(1, 'Miss Ash', 'It is now.')] } }
       : { json: { sections: [{ start: 0, title: 'A swap', summary: 'They trade.' }] } })
-    const { play, warnings } = await readScript({ text: 'BO: Is this yours?\nMISS ASH: It is now.' }, { apiKey: 'k' })
+    const { play, warnings } = await readScript({ text: 'BO: Is this yours?\nMISS ASH: It is now.' }, { apiKey: 'k', acting: false })
     expect(calls[1].body.messages[0].content[0].text).toContain('BO: Is this yours?')
     expect(lines(play)[0]).not.toHaveProperty('page')
     expect(warnings).toEqual([])
@@ -272,8 +282,255 @@ describe('small parts', () => {
   })
   test('the price is in a sensible range', () => {
     const full = estimateCost({ pages: 120 })
-    expect(full).toBeGreaterThan(1.5)
-    expect(full).toBeLessThan(6)
+    expect(full).toBeGreaterThan(4)
+    expect(full).toBeLessThan(9)
+    expect(estimateCost({ pages: 120, acting: false })).toBeLessThan(full * 0.7)
+    expect(estimateCost({ pages: 60, twoUp: true })).toBe(full)
     expect(estimateCost({ chars: 110_000 })).toBeLessThan(full)
   })
+})
+
+// ---------- sheets ----------
+
+/** A sheet of paper as the copier left it: words placed upright, then the whole sheet turned `turn` anticlockwise. */
+async function sheetPdf(sheets: { t: string; x: number }[][], o: { turn?: number; rotate?: number; offset?: number } = {}) {
+  const flat = await PDFDocument.create(), font = await flat.embedFont(StandardFonts.TimesRoman)
+  for (const words of sheets) {
+    const page = flat.addPage([800, 600])
+    for (const w of words) page.drawText(w.t, { x: w.x, y: 300, size: 12, font })
+  }
+  const by = o.turn ?? 0, off = o.offset ?? 0
+  const out = await PDFDocument.create()
+  for (const p of await out.embedPdf(await flat.save(), sheets.map((_, i) => i))) {
+    const [W, H] = by % 180 ? [600, 800] : [800, 600]
+    const page = out.addPage([W + off * 2, H + off * 2])
+    if (off) { page.setMediaBox(-off, -off, W + off * 2, H + off * 2); page.setCropBox(0, 0, W, H) }
+    page.drawPage(p, { rotate: degrees(by), x: by === 90 ? W : by === 180 ? W : 0, y: by === 180 ? H : by === 270 ? H : 0 })
+    if (o.rotate) page.setRotation(degrees(o.rotate))
+  }
+  return out.save()
+}
+/** Words on each page that fall inside its edges and read left to right. */
+async function readable(bytes: Uint8Array) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const doc = await getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+  const out: string[][] = []
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n), v = page.getViewport({ scale: 1 })
+    const items = (await page.getTextContent()).items.filter(i => 'str' in i && i.str.trim()) as { str: string; transform: number[]; width: number }[]
+    out.push(items.filter(i => {
+      const [x, y] = v.convertToViewportPoint(i.transform[4], i.transform[5])
+      const [right, down] = v.convertToViewportPoint(i.transform[4] + i.transform[0], i.transform[5] + i.transform[1])
+      expect(right - x).toBeCloseTo(12, 3); expect(down - y).toBeCloseTo(0, 3)
+      return x >= 0 && x + i.width <= v.width && y >= 0 && y <= v.height
+    }).map(i => i.str))
+  }
+  return out
+}
+
+describe('sheets that are turned, or hold two pages', () => {
+  const words = [[{ t: 'Left one', x: 100 }, { t: 'Right one', x: 600 }, { t: 'fold', x: 390 }], [{ t: 'Left two', x: 100 }, { t: 'Right two', x: 600 }]]
+  test.each([[90, 0, 0], [180, 0, 0], [270, 0, 0], [0, 0, 0], [90, 0, 25], [90, 90, 0], [180, 270, 30]])('turned %i, with /Rotate %i and a margin of %i outside the crop', async (turn, rotate, offset) => {
+    const pdf = await sheetPdf(words, { turn, rotate, offset })
+    // What still has to be done once the viewer has obeyed /Rotate.
+    const left = ((turn - rotate + 360) % 360) as 0 | 90 | 180 | 270
+    const halves = await extractPages(pdf, [1, 2], { turn: left, twoUp: true, fold: 0.5 })
+    expect(await readable(halves)).toEqual([['Left one', 'fold'], ['Right one', 'fold'], ['Left two'], ['Right two']])
+    expect((await PDFDocument.load(halves)).getPage(0).getSize()).toEqual({ width: expect.closeTo(440, 6), height: 600 })
+    expect(await readable(await extractPages(pdf, [2], { turn: left, twoUp: false, fold: 0.5 }))).toEqual([['Left two', 'Right two']])
+  })
+  test('the cut follows the fold, and an empty sheet keeps its place', async () => {
+    const doc = await PDFDocument.load(await sheetPdf([[{ t: 'Late words', x: 400 }]]))
+    doc.insertPage(0, [800, 600])
+    const pdf = await doc.save()
+    expect(await readable(await extractPages(pdf, [1, 2], { turn: 0, twoUp: true, fold: 0.6 }))).toEqual([[], [], ['Late words'], []])
+  })
+  test('nonsense from the survey means leave the pages alone', () => {
+    expect(readSheets({ turn: 45, two_up: 'yes', fold: 'x' })).toBeUndefined()
+    expect(readSheets({})).toBeUndefined()
+    expect(readSheets({ turn: 90, two_up: true, fold: 3 })).toEqual({ turn: 90, twoUp: true, fold: 0.5 })
+    expect(readSheets({ turn: 0, two_up: true, fold: 58 })).toEqual({ turn: 0, twoUp: true, fold: 0.58 })
+  })
+  test('a scan of open books is read in pairs, with sheet numbers for pages', async () => {
+    // One word a sheet is too little to count as a text layer.
+    const pdf = await sheetPdf(Array.from({ length: 12 }, (_, i) => [{ t: `L${i + 1}`, x: 100 }, { t: `R${i + 1}`, x: 600 }]), { turn: 90 })
+    const calls = pretend(c => c.kind === 'survey' ? { json: { ...survey, turn: 90, two_up: true, fold: 50, first_page: 2, last_page: 12 } }
+      : c.kind === 'chunk' ? { json: { continues: false, items: Array.from({ length: c.to - c.from + 1 }, (_, i) => spoken(c.from + i, 'Bo', `Sheet ${c.from + i} has a line on it.`)) } }
+      : honest(c))
+    const { play } = await (await read({}, pdf)).run
+    const chunks = calls.filter(c => c.kind === 'chunk').sort((a, b) => a.from - b.from)
+    expect(calls[0].prompt).toContain('If their tops point to the left edge of the page, it needs 90 degrees clockwise')
+    expect(chunks.map(c => [c.from, c.to])).toEqual([[2, 6], [7, 12]])
+    expect(chunks[1].prompt).toContain('the first two are the left and right halves of file page 6')
+    const cut = Uint8Array.from(atob(chunks[1].body.messages[0].content[0].source!.data), x => x.charCodeAt(0))
+    expect((await readable(cut)).flat()).toEqual([6, 7, 8, 9, 10, 11, 12].flatMap(n => [`L${n}`, `R${n}`]))
+    expect(lines(play).map(l => l.page)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+  })
+  test('with a text layer the pages go as they are', async () => {
+    const calls = pretend(c => (c.kind === 'survey' ? { json: { ...survey, turn: 90, two_up: true } } : honest(c)))
+    const { run, saves } = await read()
+    await run
+    expect(saves[0].survey).not.toHaveProperty('sheets')
+    expect(calls.filter(c => c.kind === 'chunk')).toHaveLength(3)
+  })
+  test('pages numbered by the half are put right', () => {
+    const items = Array.from({ length: 10 }, (_, i): RawItem => ({ kind: 'dir', text: 'x', page: i + 3 }))
+    expect(fixPages(items, 21, 25, 1, true).map(i => i.page)).toEqual([21, 21, 22, 22, 23, 23, 24, 24, 25, 25])
+  })
+})
+
+describe('doubling', () => {
+  const brief = { gender: 'neutral', age: 'middle', traits: ['dry'] } as const
+  const line = (who: string): RawItem => ({ kind: 'line', speakers: [who], segs: [{ k: 'say', t: 'Here.' }] })
+  const tracks = (cast: { name: string; playedBy?: string; aliases?: string[] }[], speak: string[]) =>
+    assemble({ title: 'x', cast: cast.map(c => ({ ...c, brief: { ...brief, traits: ['dry'] } })), items: speak.map(line) }).play.characters.map(c => [c.name, c.track])
+  test('the player and all their parts share a track', () => {
+    expect(tracks([{ name: 'Player Two' }, { name: 'Nell', playedBy: 'PLAYER TWO', aliases: ['NELL', 'PLAYER TWO'] }, { name: 'The Judge', playedBy: 'Player Two' }, { name: 'Ida', playedBy: 'Player One' }],
+      ['PLAYER TWO', 'NELL', 'THE JUDGE', 'IDA'])).toEqual([['Player Two', 'Player Two'], ['Nell', 'Player Two'], ['The Judge', 'Player Two'], ['Ida', undefined]])
+  })
+  test('only people who speak count', () => {
+    expect(tracks([{ name: 'Nell', playedBy: 'Player Two' }, { name: 'A Dog', playedBy: 'Player Two' }], ['NELL'])).toEqual([['Nell', undefined]])
+  })
+  test('the survey carries it through', async () => {
+    pretend(c => (c.kind === 'survey' ? { json: { ...survey, characters: survey.characters.map(x => ({ ...x, played_by: 'WOMAN 1' })) } } : honest(c)))
+    expect((await (await read()).run).play.characters.map(c => c.track)).toEqual(['Woman 1', 'Woman 1'])
+  })
+})
+
+// ---------- acting notes ----------
+
+describe('acting notes', () => {
+  const say = (t: string, more: Partial<LineItem> = {}): LineItem => ({ id: 'i1', kind: 'line', who: ['bo'], segs: [{ k: 'say', t }], ...more })
+  test('the words have to be the line’s own', () => {
+    const l = say('Wait—I’m not… no. We’re late!')
+    for (const ok of ['[flat] Wait — I\'m NOT, no. [short pause] We’re late', 'wait I’m not no we’re late', '[a, b] Wait... I’m not no… [sighs] We’re late.']) expect(actingFits(l, ok), ok).toBe(true)
+    for (const no of ['[flat] Wait, I’m not. We’re late!', 'Wait I am not no we’re late', 'Wait I’m not no were late', '[flat Wait I’m not no we’re late', '(flat) Wait I’m not no we’re late', 'Wait I’m not no we’re late now', '', '[sighs]']) expect(actingFits(l, no), no).toBe(false)
+    expect(actingFits({ ...l, segs: [{ k: 'dir', t: '(Nods.)' }] }, '[nods]')).toBe(false)
+    expect(actingFits({ ...l, segs: [{ k: 'say', t: 'One.' }, { k: 'dir', t: '(Turning)' }, { k: 'say', t: 'Two.' }] }, '[low] One. [warmer] Two.')).toBe(true)
+  })
+
+  /** `sizes` lines to a scene. */
+  const playOf = (...sizes: number[]) => {
+    let n = 0
+    const { play } = assemble({
+      title: 'Stairs', cast: [{ name: 'Bo', description: 'Lives upstairs.', brief: { gender: 'male', age: 'old', accent: 'Welsh', traits: ['gruff'] } }, { name: 'Ash', brief: { gender: 'female', age: 'young', traits: [] } }],
+      items: sizes.flatMap((size, s): RawItem[] => [{ kind: 'scene', text: `Scene ${s + 1}` }, { kind: 'dir', text: `Lights up on ${NOUNS[s]}.` },
+        ...Array.from({ length: size }, (_, k): RawItem => ({ kind: 'line', speakers: [k % 2 ? 'ASH' : 'BO'], segs: [{ k: 'say', t: `This is line ${++n}, about the ${NOUNS[n % 28]}.` }] }))]),
+    })
+    return play
+  }
+  const direct = (play: Parameters<typeof directPlay>[0], over: Partial<Parameters<typeof directPlay>[1]> = {}) => {
+    const parts: Notes[] = [], progress: DirectProgress[] = []
+    return { parts, progress, run: directPlay(play, { apiKey: 'k', onPart: n => parts.push(n), onProgress: p => progress.push(p), ...over }) }
+  }
+
+  test('neighbouring scenes share a request, a long one is cut, and each sees what came before', async () => {
+    const calls = pretend(honest)
+    const { run, progress, parts } = direct(playOf(30, 40, 20, 10, 250))
+    const play = await run
+    expect(calls.map(c => rowsOf(c).length).sort((a, b) => b - a)).toEqual([125, 125, 90, 10])
+    expect(lines(play).every(l => l.acting === `[briskly] ${l.segs[0].t}`)).toBe(true)
+    expect(parts).toHaveLength(4)
+    expect(progress.at(-1)).toMatchObject({ fraction: 1, done: 4, total: 4, rejected: 0 })
+    expect(progress.at(-1)!.spent).toBeCloseTo(4 * 0.014, 6)
+    const first = calls.find(c => rowsOf(c).length === 90)!.body.messages[0].content[0].text!
+    expect(first).toContain('- Bo: male, old, Welsh, gruff. Lives upstairs.')
+    expect(first).toContain('5. Scene 5')
+    expect(first).toContain('(Lights up on anchor.)')
+    expect(first).not.toContain('<just_before>')
+    expect(calls.find(c => rowsOf(c).length === 10)!.body.messages[0].content[0].text).toMatch(/<just_before>\n(\[\w+\] .+\n){6}<\/just_before>/)
+    expect(calls[0].body.system).toContain('You direct the voices')
+  })
+  test('wrong words are dropped, clean lines are settled, and neither is paid for again', async () => {
+    const play = playOf(4)
+    const [a, b, c, d] = lines(play).map(l => l.id)
+    pretend(x => ({ json: { notes: [{ id: a, acting: '[wry] This is line 1, about the barrel.' }, { id: `[${b}]`, acting: '[wry] This was line 2.' }, { id: 'zz', acting: 'x' }, { id: d, acting: rowsOf(x)[3].text }] } }))
+    const { run, progress } = direct(play)
+    const done = await run
+    expect(lines(done).map(l => l.acting)).toEqual(['[wry] This is line 1, about the barrel.', ...lines(play).slice(1).map(l => l.segs[0].t)])
+    expect(progress.at(-1)!.rejected).toBe(1)
+    expect(withoutNotes(done)).toBe(0)
+    const calls = pretend(honest)
+    expect(await direct(done).run).toBe(done)
+    expect(calls).toHaveLength(0)
+    // Editing a line makes its note stale, so that one is asked for again.
+    const edited = structuredClone(done)
+    lines(edited)[2].segs = [{ k: 'say', t: 'New words.' }]
+    expect(lines(await direct(edited).run).map(l => l.acting)[2]).toBe('[briskly] New words.')
+    expect(calls[0].prompt).toContain(`no others: ${c}.`)
+  })
+  test('one line can be asked for again, and hears what it was', async () => {
+    const play = withNotes(playOf(4, 4), { i2: '[wry] This is line 1, about the barrel.' })
+    expect(lines(play)[0].acting).toContain('[wry]')
+    const calls = pretend(honest)
+    const done = await direct(play, { only: ['i2'], again: true }).run
+    expect(calls).toHaveLength(1)
+    expect(calls[0].prompt).toContain('[i2] [wry] This is line 1')
+    expect(rowsOf(calls[0])).toHaveLength(4)
+    expect(lines(done).filter(l => l.acting)).toHaveLength(1)
+    expect(lines(done)[0].acting).toMatch(/^\[briskly\]/)
+  })
+  test('cut and silent lines are left out', async () => {
+    const play = playOf(4)
+    lines(play)[0].cut = true
+    lines(play)[1].segs = [{ k: 'dir', t: '(…)' }]
+    const calls = pretend(honest)
+    const done = await direct(play).run
+    expect(calls[0].body.messages[0].content[0].text).not.toContain('line 1,')
+    expect(lines(done).map(l => !!l.acting)).toEqual([false, false, true, true])
+  })
+  test('a request that can’t be answered is tried in smaller pieces, then left plain', async () => {
+    const calls = pretend(c => (c.body.messages[0].content[0].text!.split('<script>')[1].includes('line 3,') ? { stop: 'refusal' } : honest(c)))
+    const done = await direct(playOf(60, 40)).run
+    expect(calls.map(c => rowsOf(c).length)).toEqual([100, 60, 30, 15, 15, 30, 40].filter(Boolean))
+    expect(withoutNotes(done)).toBe(15)
+  })
+  test('a failure throws, with the finished parts already handed over', async () => {
+    let n = 0
+    pretend(c => (++n === 3 ? { status: 400, error: { type: 'invalid_request_error', message: 'Your credit balance is too low' } } : honest(c)))
+    const { run, parts } = direct(playOf(100, 100, 100, 100, 100))
+    await expect(run).rejects.toMatchObject({ code: 'credit' })
+    expect(parts).toHaveLength(2)
+  })
+  test('the price follows the work left', () => {
+    const play = playOf(100, 100, 100)
+    const all = estimateDirecting(play)
+    expect(all).toBeGreaterThan(0.2)
+    expect(all).toBeLessThan(1.5)
+    expect(estimateDirecting(play, { only: ['i2'] })).toBeLessThan(all / 3)
+    expect(estimateDirecting(withNotes(play, Object.fromEntries(lines(play).map(l => [l.id, l.segs[0].t]))))).toBe(0)
+  })
+
+  test('reading a script ends with them', async () => {
+    const calls = pretend(honest)
+    const { run, progress, saves } = await read({ acting: true })
+    const { play, warnings } = await run
+    expect(warnings).toEqual([])
+    expect(calls.map(c => c.kind)).toEqual(['survey', 'chunk', 'chunk', 'chunk', 'sections', 'notes'])
+    expect(withoutNotes(play)).toBe(0)
+    expect(progress.filter(p => p.stage === 'acting').at(-1)).toMatchObject({ message: 'Giving the cast their notes', done: 1, total: 1 })
+    expect(progress.at(-1)!.spent).toBeCloseTo(6 * 0.014, 6)
+    const fractions = progress.map(p => p.fraction)
+    expect(fractions).toEqual([...fractions].sort((a, b) => a - b))
+    // Carrying on from the last save buys nothing twice.
+    const more = pretend(honest)
+    const again = await (await read({ acting: true, resume: saves.at(-1) })).run
+    expect(more).toHaveLength(0)
+    expect(lines(again.play).map(l => l.acting)).toEqual(lines(play).map(l => l.acting))
+  })
+  test('without them the reading still arrives, with a warning', async () => {
+    pretend(c => (c.kind === 'notes' ? { status: 529, error: { type: 'overloaded_error', message: 'Overloaded' } } : honest(c)))
+    const { play, warnings } = await (await read({ acting: true })).run
+    expect(lines(play)).toHaveLength((LAST - 1) * 3)
+    expect(warnings).toEqual([expect.stringMatching(/^78 lines have no acting notes yet.*Claude is busy/)])
+  })
+})
+
+test('a short speech that went missing is noticed', async () => {
+  pretend(c => {
+    const j = c.kind === 'survey' ? { ...survey, first_page: 1, last_page: 1 } : c.kind === 'chunk' ? { continues: false, items: [spoken(1, 'Bo', 'Did you take the umbrella?'), spoken(1, 'Bo', 'I only asked.')] } : { sections: [{ start: 0, title: 'A swap', summary: 'x' }] }
+    return { json: j }
+  })
+  const { warnings } = await readScript({ text: 'BO: Did you take the umbrella?\nMISS ASH: No.\nBO: I only asked.' }, { apiKey: 'k', acting: false })
+  expect(warnings).toEqual(['A passage may be missing: “MISS ASH: No.”.'])
 })

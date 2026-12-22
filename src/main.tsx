@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/schibsted-grotesk'
+import '@fontsource/caprasimo/latin-400.css'
+import '@fontsource/caprasimo/latin-ext-400.css'
+import '@fontsource-variable/figtree'
 import '@fontsource-variable/literata'
 import './ui/styles.css'
 import { App } from './ui/app'

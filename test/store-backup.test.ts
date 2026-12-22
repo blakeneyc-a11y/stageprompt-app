@@ -2,9 +2,11 @@ import 'fake-indexeddb/auto'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { recordAttempt } from '../src/core/practice'
-import type { Attempt, CastVoice, LineProgress, Play } from '../src/core/types'
+import type { Attempt, CastVoice, LineItem, LineProgress, Play } from '../src/core/types'
 import { exportPlay, importFile } from '../src/store/backup'
 import { audioKeys, clearAudio, deletePlay, getStoredAudio, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
+import { getSettings, setKeys, setSettings } from '../src/store/settings'
+import { DEFAULT_SETTINGS } from '../src/core/types'
 import { samplePlay as play } from './store-sample'
 
 const go = (at: number, score = 100): Attempt => ({ at, mode: 'cues', score, said: 'x', help: 'hidden', prompted: false })
@@ -13,7 +15,7 @@ const file = (v: unknown) => new Blob([typeof v === 'string' ? v : JSON.stringif
 const wrap = (p: unknown, more = {}) => ({ format: 'offbook-play', version: 1, play: p, progress: [], ...more })
 const voice = (voiceId: string, chosen?: boolean): CastVoice => ({ provider: 'elevenlabs', voiceId, name: voiceId, ...(chosen && { chosen }) })
 const wipe = async () => { for (const p of await listPlays()) await deletePlay(p.id); await clearAudio() }
-beforeEach(wipe)
+beforeEach(async () => { await wipe(); setSettings(DEFAULT_SETTINGS); setKeys({ elevenlabs: '', anthropic: '' }) })
 
 describe('a round trip', () => {
   it('as plain JSON', async () => {
@@ -46,6 +48,81 @@ describe('a round trip', () => {
   it('says so when the play is gone', async () => { await expect(exportPlay('nope', {})).rejects.toThrow('no longer on this device') })
 })
 
+describe('a copy for the cast', () => {
+  const sound = (n: number, size = 3) => new Blob([new Uint8Array(size).fill(n)], { type: 'audio/mpeg' })
+  const made = { voiceModel: 'eleven_v4_turbo', acting: 'big', readDirections: true } as const
+  const pack = async (p = play(), keys: Set<string> | undefined = new Set(['a', 'b', 'missing'])) => {
+    await savePlay(p); await saveProgress('p1', prog('l2', go(1)))
+    for (const k of ['a', 'b', 'old take']) await putAudio(k, sound(k.length), { chars: 1, playId: k === 'b' ? 'another' : 'p1' })
+    setSettings(made)
+    const out = await exportPlay('p1', { forCast: true, keys })
+    await wipe(); setSettings(DEFAULT_SETTINGS)
+    return out
+  }
+  it('carries the wanted voices and their settings, and nothing about whoever made it', async () => {
+    const out = await pack(play({ title: 'The Lamp' }))
+    expect(out.name).toBe('The Lamp for the cast.play.zip')
+    const json = JSON.parse(strFromU8(unzipSync(new Uint8Array(await out.blob.arrayBuffer()))['play.json']))
+    expect([json.play.me, json.progress, json.madeWith]).toEqual([undefined, [], made])
+    const p = await importFile(out.blob)
+    expect(p.me).toBeUndefined()
+    expect((await getProgress('p1')).size).toBe(0)
+    expect([...await audioKeys('p1')].sort()).toEqual(['a', 'b'])
+    expect(getSettings()).toEqual({ ...DEFAULT_SETTINGS, ...made })
+  })
+  it('leaves the settings of someone with their own key alone', async () => {
+    const out = await pack()
+    setKeys({ elevenlabs: 'k' })
+    await importFile(out.blob)
+    expect(getSettings()).toEqual(DEFAULT_SETTINGS)
+  })
+  it('replaces script and voices but keeps the part and progress of whoever opens it', async () => {
+    const recast = play({ title: 'Second go', characters: play().characters.map(c => ({ ...c, voice: voice('new') })) })
+    const out = await pack(recast)
+    await savePlay(play({ me: ['c2'], updatedAt: 999, characters: play().characters.map(c => ({ ...c, voice: voice('old', true) })) }))
+    await saveProgress('p1', prog('l3', go(7)))
+    const p = await importFile(out.blob)
+    expect([p.me, p.title, p.characters.map(c => c.voice?.voiceId)]).toEqual([['c2'], 'Second go', ['new', 'new']])
+    expect([...(await getProgress('p1')).keys()]).toEqual(['l3'])
+  })
+  it('an ordinary copy changes no settings', async () => {
+    await savePlay(play()); setSettings(made)
+    const out = await exportPlay('p1', { withAudio: true })
+    setSettings(DEFAULT_SETTINGS)
+    await importFile(out.blob)
+    expect(getSettings()).toEqual(DEFAULT_SETTINGS)
+  })
+  it('ignores settings it does not know', async () => {
+    await importFile(file(wrap(play(), { madeWith: { ...made, acting: 'opera' } })))
+    expect(getSettings()).toEqual(DEFAULT_SETTINGS)
+  })
+  it('packs and unpacks many voices, counting as it goes', async () => {
+    await savePlay(play())
+    for (let i = 0; i < 90; i++) await putAudio(`k${i}`, sound(i, 100_000), { chars: 1, playId: 'p1' })
+    const seen: number[] = []
+    const out = await exportPlay('p1', { forCast: true, onProgress: (d, t) => seen.push(d, t) })
+    expect([seen.slice(0, 2), seen.slice(-2)]).toEqual([[0, 90], [90, 90]])
+    await wipe(); seen.length = 0
+    await importFile(out.blob, { onProgress: (d, t) => seen.push(d, t) })
+    expect(seen.slice(-2)).toEqual([90, 90])
+    const b = new Uint8Array(await (await getStoredAudio('k77'))!.blob.arrayBuffer())
+    expect([b.length, b[0], b[99_999]]).toEqual([100_000, 77, 77])
+  })
+})
+
+describe('older and newer files', () => {
+  it('reads one part, or several', async () => {
+    expect((await importFile(file(wrap({ ...play(), me: 'c2' })))).me).toEqual(['c2'])
+    await wipe()
+    expect((await importFile(file(wrap(play({ me: ['c2', 'zz', 'c1', 'c2'] }))))).me).toEqual(['c2', 'c1'])
+  })
+  it('keeps acting notes and takes', async () => {
+    const p = play(), l = p.scenes[0].items[2] as LineItem
+    Object.assign(l, { acting: '[flat] Is that all it says?', take: 2 })
+    expect(await importFile(file(wrap(p)))).toEqual(p)
+  })
+})
+
 describe('importing a play that is already here', () => {
   it('keeps the attempts made on both devices', async () => {
     await savePlay(play()); await saveProgress('p1', [prog('l2', go(1), go(5)), prog('l3', go(1))])
@@ -61,11 +138,11 @@ describe('importing a play that is already here', () => {
     const cast = (a?: CastVoice, b?: CastVoice) => play().characters.map((c, i) => ({ ...c, voice: [a, b][i] }))
     for (const updatedAt of [1, 999]) {
       await wipe()
-      await savePlay(play({ characters: cast(voice('mine', true), voice('auto')), me: 'c2' }))
+      await savePlay(play({ characters: cast(voice('mine', true), voice('auto')), me: ['c2'] }))
       const p = await importFile(file(wrap(play({ updatedAt, title: 'Other', characters: cast(voice('theirs', true), voice('picked', true)) }))))
       expect(p.characters.map(c => c.voice?.voiceId)).toEqual(['mine', 'picked'])
       expect(p.title).toBe(updatedAt === 999 ? 'Other' : 'The Lamp: A Play')
-      expect(p.me).toBe('c2')
+      expect(p.me).toEqual(['c2'])
     }
   })
 })

@@ -4,7 +4,7 @@
  */
 import { grade, type Grade } from '../core/grade'
 import { chunkSpeech, countWords, cueFor } from '../core/practice'
-import { isLine, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
+import { isLine, isMine, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
 import type { Listener } from '../voice/listen'
 import { planScene, type LineAudio, type PlanItem } from '../voice/lineaudio'
 import type { Player } from '../voice/player'
@@ -121,7 +121,7 @@ const isBeat = (t: string) => /^\W*(a |another )?(long |short |brief )?(beat|pau
 
 export function createSession(cfg: Config, deps: Deps): Session {
   const { play, mode } = cfg
-  const me = play.me ?? ''
+  const me = play.me
   const sleep = deps.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)))
   const now = deps.now ?? Date.now
   const { settings } = cfg
@@ -151,7 +151,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
 
   const set = (v: Partial<View>) => { view = { ...view, ...v }; for (const f of [...watchers]) f() }
   const level = (n: number) => { for (const f of [...ears]) f(n) }
-  const mine = (i: Item): i is LineItem => isLine(i) && i.who.includes(me) && !!spoken(i)
+  const mine = (i: Item): i is LineItem => isMine(i, me) && !!spoken(i)
 
   const openGate = () => { const g = gate; gate = undefined; g?.open() }
   const quiet = () => {

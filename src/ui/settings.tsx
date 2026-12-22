@@ -25,6 +25,9 @@ export function SettingsPage() {
             <li>Copy the key and paste it above.</li>
           </ol>
         )}
+        <h3>How they play it</h3>
+        <Segmented label="How they play it" value={s.acting} onChange={acting => put({ acting })} options={[{ v: 'plain', t: 'Straight read' }, { v: 'acted', t: 'Acted' }, { v: 'big', t: 'Bigger' }]} />
+        <p className="muted small">Acted follows the notes in the script. Bigger takes more risks, and now and then goes too far. Each keeps its own recordings.</p>
         <h3>Voice quality</h3>
         <Segmented label="Voice quality" value={s.voiceModel} onChange={voiceModel => put({ voiceModel })} options={[{ v: 'eleven_v4', t: 'Best' }, { v: 'eleven_v4_turbo', t: 'Half price' }]} />
         <p className="muted small">Best costs about one credit a letter; half price, half that. Either way a line is only ever paid for once.</p>

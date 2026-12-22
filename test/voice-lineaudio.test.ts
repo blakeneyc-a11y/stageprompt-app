@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Character, DirItem, LineItem, Play, Seg } from '../src/core/types'
 import { VoiceError, type TtsRequest } from '../src/voice/elevenlabs'
-import { audioKey, createLineAudio, estimate, planScene, tagFor, tidy, ttsText, type AudioStore, type PlanItem } from '../src/voice/lineaudio'
+import { audioKey, createLineAudio, estimate, keysFor, lineParts, planScene, tagFor, tidy, ttsText, type AudioStore, type PlanItem } from '../src/voice/lineaudio'
 
 let id = 0
 /** "(…)" becomes a direction, the rest speech. */
@@ -46,7 +46,7 @@ const person = (i: string, voiceId?: string): Character => ({
   ...(voiceId && { voice: { provider: 'elevenlabs' as const, voiceId, name: voiceId } }),
 })
 const play: Play = {
-  id: 'p1', title: '', characters: [person('ned', 'V1'), person('nell', 'V2'), person('tom')], scenes: [], me: 'ned', createdAt: 0, updatedAt: 0,
+  id: 'p1', title: '', characters: [person('ned', 'V1'), person('nell', 'V2'), person('tom')], scenes: [], me: ['ned'], createdAt: 0, updatedAt: 0,
   narrator: { brief: { gender: 'neutral', age: 'middle', traits: [] }, voice: { provider: 'elevenlabs', voiceId: 'N', name: 'N' } },
 }
 const items = [dir('(Night. A lamp.)'), line('nell', 'Who is there?'), line('ned', 'Only me.'), line('nell', '(whispers) Hush. (She lifts the lamp.) Look.'), line('ned+nell', 'Oh!')]
@@ -84,6 +84,78 @@ describe('keys and cost', () => {
     expect(estimate(p, new Set())).toEqual({ total: 2, toBuy: 2, credits: 14 })
     expect(estimate(p, new Set([p[0].key]))).toEqual({ total: 2, toBuy: 1, credits: 4 })
     expect(estimate(planScene(twice, play, { ...v4, voiceModel: 'eleven_v4_turbo' }), new Set()).credits).toBe(7)
+  })
+})
+
+const acted = (text: string, acting: string, take?: number): LineItem => ({ ...line('nell', text), acting, ...(take !== undefined && { take }) })
+const parts = (text: string, acting: string, read = false) => lineParts(acted(text, acting), read).map(p => (p.by === 'narrator' ? `N: ${p.text}` : p.text))
+
+describe('overlap marks', () => {
+  it.each([
+    ['I never / said that.', 'I never said that.'], ['I never /said that.', 'I never said that.'], ['I never/ said that.', 'I never said that.'],
+    ['Well,/you did.', 'Well, you did.'], ['You did./', 'You did.'], ['/Stop', 'Stop'], ['It is either/or, 24/7.', 'It is either/or, 24/7.'],
+  ])('%s → %s', (from, to) => expect(tidy(from)).toBe(to))
+})
+
+describe('acting notes', () => {
+  it.each([
+    ['Fine. Why wouldn’t I be?', '[brightly, covering] Fine. [short pause] Why WOULDN\'T I be?', "[brightly, covering] Fine. [short pause] Why WOULDN'T I be?"],
+    ['Come here -- now', '[low]Come here… now!', '[low] Come here… now!'],
+    ['Fine (laughs).', 'Fine [a small laugh].', 'Fine [a small laugh].'],
+    ['I never / said that.', '[sharp] I never / said that.', '[sharp] I never said that.'],
+    ['Go.', '<break time="2s"/>[flat {x} <i>] Go. {aside}', '[flat] Go.'],
+    ['Go.', '[…] Go. [quietly]', 'Go.'],
+    ['Go. (sighs)', '[flat] Go. [sighs]', '[flat] Go. [sighs]'],
+    ['(sighs)', '[a long sigh]', '[a long sigh]'],
+  ])('%s', (text, acting, out) => expect(parts(text, acting)).toEqual([out]))
+  it('falls back to the script when the words differ or a bracket is broken', () => {
+    expect(parts('(whispers) Come here.', '[boldly] Come over here.')).toEqual(['[whispers] Come here.'])
+    expect(parts('(whispers) Come here.', '[boldly Come here.')).toEqual(['[whispers] Come here.'])
+    expect(parts('(whispers) Come here.', '')).toEqual(['[whispers] Come here.'])
+    expect(parts('...', '[short pause]')).toEqual([])
+  })
+  it('keeps a note short, cut between words', () => {
+    const [t] = parts('Go.', `[${'slow and '.repeat(20)}sad] Go.`)
+    expect(t).toMatch(/^\[slow and .*(slow|and)\] Go\.$/)
+    expect(t.length).toBeLessThanOrEqual(86)
+  })
+  it('puts each note in the right part when the narrator cuts in', () => {
+    expect(parts('Sit down. (She points.) There. (He sits.) Good.', '[brisk] Sit down. There. [softening] Good.', true))
+      .toEqual(['[brisk] Sit down.', 'N: She points.', '[brisk] There.', 'N: He sits.', '[softening] Good.'])
+    expect(parts('Well — (beat) “no”.', '[wry] Well — [short pause] “no”.', true)).toEqual(['[wry] Well —', 'N: beat.', '[wry] [short pause] "no".'])
+    expect(parts('Oh. (She laughs.) You.', '[warm] Oh. [laughs] You.', true)).toEqual(['[warm] Oh.', 'N: She laughs.', '[warm] [laughs] You.'])
+    expect(parts('(Rising) (To Tom) Go. (sighs)', '[cold] Go. [sighs]', true)).toEqual(['N: Rising.', 'N: To Tom.', '[cold] Go.', 'N: sighs.', '[sighs]'])
+    expect(parts('Hm. (Sits.) Fine.', 'Hm. [under his breath] Fine.', true)).toEqual(['Hm.', 'N: Sits.', '[under his breath] Fine.'])
+    expect(parts('One. (Sits.) Two. (Stands.) Three.', '[holding back a sob] One. Two. [sighs] Three.', true).at(-1)).toBe('[holding back a sob] [sighs] Three.')
+  })
+  it('sets the level, leaves the narrator alone, and gives the device plain words', () => {
+    const it1 = acted('Fine. (She sits.) Go on.', '[flat] FINE. Go on.')
+    const at = (acting?: 'plain' | 'acted' | 'big') => planScene([it1], play, { voiceModel: 'eleven_v4', readDirections: true, ...(acting && { acting }) })
+    expect(at('acted').map(p => [p.text, p.plain, p.speech.stability])).toEqual([['[flat] FINE.', 'Fine.', 0.4], ['She sits.', 'She sits.', 0.6], ['[flat] Go on.', 'Go on.', 0.4]])
+    expect(at('plain').map(p => [p.text, p.speech.stability])).toEqual([['Fine.', 0.6], ['She sits.', 0.6], ['Go on.', 0.6]])
+    expect(at('big').map(p => p.speech.stability)).toEqual([0.25, 0.6, 0.25])
+    expect(at()).toEqual(at('acted'))
+    expect(at('acted')[1].key).toBe(at('big')[1].key)
+    expect(at('acted')[0].key).not.toBe(at('big')[0].key)
+    expect(at('acted')[0].nextText).toBe('Go on.')
+    expect(planScene([line('nell', '(whispers) Hush.')], play, { ...v4, acting: 'plain' })[0].text).toBe('Hush.')
+  })
+  it('another take is another clip with another seed; none and 0 are the first', async () => {
+    const [none, zero, one] = [undefined, 0, 1].map(take => planScene([{ ...acted('Go.', '[flat] Go.', take), id: 'x' }], play, v4)[0])
+    expect(zero.key).toBe(none.key)
+    expect(one.key).not.toBe(none.key)
+    const { audio, spy } = setup()
+    await audio.ensure(none); await audio.ensure(one)
+    const [a, b] = spy.mock.calls.map(c => c[0])
+    expect(a.seed).not.toBe(b.seed)
+    expect(a).toMatchObject({ text: '[flat] Go.', settings: { stability: 0.4, similarity_boost: 0.75 } })
+  })
+  it('lists every clip the cast could need, whoever they play', () => {
+    const cut = { ...line('nell', 'Gone.'), cut: true }, split = line('nell', 'One. (She sits.) Two.')
+    const p = { ...play, scenes: [{ id: 's', title: '', items: [...items, cut, split] }] }
+    const all = (readDirections: boolean) => planScene([...items, split], p, { ...v4, readDirections }, { includeMe: true }).map(x => x.key)
+    expect(keysFor(p, v4)).toEqual(new Set(all(false)))
+    expect(keysFor(p, { ...v4, readDirections: true })).toEqual(new Set([...all(true), ...all(false)]))
   })
 })
 

@@ -1,7 +1,13 @@
 /** Checks a play file from outside. Nothing gets through that is not listed here. */
-import type { Attempt, CastVoice, Character, Item, LineProgress, Play, Scene, Seg, VoiceBrief } from '../core/types'
+import type { Attempt, CastVoice, Character, Item, LineProgress, Play, Scene, Seg, Settings, VoiceBrief } from '../core/types'
 
-export type PlayFile = { format: 'offbook-play'; version: 1; play: Play; progress: LineProgress[] }
+/** What the clips in a file were made with. Clips are only found again under the same settings. */
+export type MadeWith = Pick<Settings, 'voiceModel' | 'acting' | 'readDirections'>
+export type PlayFile = {
+  format: 'offbook-play'; version: 1; play: Play; progress: LineProgress[]
+  /** Only in a copy made for the rest of the cast. */
+  madeWith?: MadeWith
+}
 
 export class PlayFileError extends Error { name = 'PlayFileError' }
 const bad = (why: string): never => { throw new PlayFileError(why) }
@@ -67,6 +73,7 @@ function character(v: unknown, i: number): Character {
     brief: brief(c.brief, where),
     ...maybe(c, 'voice', x => voice(x, where)),
     colour: Math.floor(num(c.colour, 0, 10_000, `the colour of ${where}`)),
+    ...maybe(c, 'track', x => text(x, 300, `the actor playing ${where}`)),
   }
 }
 
@@ -84,6 +91,7 @@ function item(v: unknown, where: string, cast: Set<string>): Item {
       return { k: oneOf(g.k, ['say', 'dir'], `a part of ${where}`), t: text(g.t, 50_000, `a part of ${where}`) }
     }),
     ...rest,
+    ...maybe(o, 'acting', x => text(x, 60_000, `the acting notes of ${where}`)), ...maybe(o, 'take', x => Math.floor(num(x, 0, 10_000, `the take of ${where}`))),
   }
 }
 
@@ -109,13 +117,15 @@ export function cleanPlay(v: unknown): Play {
   unique(scenes.map(s => s.id), 'scenes')
   unique(scenes.flatMap(s => s.items.map(i => i.id)), 'lines')
   const narrator = obj(p.narrator, 'the narrator')
+  // One name, not a list, in files made before parts could be doubled.
+  const mine = [...new Set([p.me].flat().filter((x): x is string => typeof x === 'string' && cast.has(x)))]
   return {
     id: id(p.id, 'the id of the play'),
     title: text(p.title, 500, 'the title'),
     ...maybe(p, 'author', x => text(x, 500, 'the author')),
     characters, scenes,
     narrator: { brief: brief(narrator.brief, 'the narrator'), ...maybe(narrator, 'voice', x => voice(x, 'the narrator')) },
-    ...(typeof p.me === 'string' && cast.has(p.me) && { me: p.me }),
+    ...(mine.length && { me: mine }),
     ...maybe(p, 'source', x => {
       const s = obj(x, 'the source')
       return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }
@@ -143,10 +153,17 @@ export function cleanProgress(v: unknown, play: Play): LineProgress[] {
   })
 }
 
+/** Settings this version doesn't know are left out: the script is still good without them. */
+function cleanMadeWith(v: unknown): MadeWith | undefined {
+  const m = (v && typeof v === 'object' ? v : {}) as MadeWith
+  return ['eleven_v4', 'eleven_v4_turbo'].includes(m.voiceModel) && ['plain', 'acted', 'big'].includes(m.acting) && typeof m.readDirections === 'boolean'
+    ? { voiceModel: m.voiceModel, acting: m.acting, readDirections: m.readDirections } : undefined
+}
+
 export function cleanFile(v: unknown): PlayFile {
   const f = (v && typeof v === 'object' ? v : {}) as Obj
   if (f.format !== 'offbook-play') bad('This is not an OffBook play file. Choose a file you exported from this app, ending in .play.json or .play.zip.')
   if (f.version !== 1) bad('This play file was made by a newer version of the app. Reload the app to update it, then try again.')
-  const play = cleanPlay(f.play)
-  return { format: 'offbook-play', version: 1, play, progress: cleanProgress(f.progress, play) }
+  const play = cleanPlay(f.play), madeWith = cleanMadeWith(f.madeWith)
+  return { format: 'offbook-play', version: 1, play, progress: cleanProgress(f.progress, play), ...(madeWith && { madeWith }) }
 }

@@ -106,18 +106,18 @@ describe('finding lines', () => {
     expect(ids(cueFor(s, '2'))).toEqual(['1'])
     expect(ids(cueFor(s, '3'))).toEqual(['1', '2']) // "Only me." is too short alone
     expect(ids(cueFor(s, '4'))).toEqual(['2', '3']) // my own line comes between
-    expect(ids(cueFor(s, '6', 'a'))).toEqual(['5'])
-    expect(ids(cueFor(s, '6', 'b'))).toEqual(['4', '5'])
+    expect(ids(cueFor(s, '6', ['a']))).toEqual(['5'])
+    expect(ids(cueFor(s, '6', ['b']))).toEqual(['4', '5'])
     expect(ids(cueFor(s, '1'))).toEqual(['d0'])
     expect(cueFor(scene(line('z', 'a', 'Hi.')), 'z')).toEqual([])
     expect(cueFor(s, 'nope')).toEqual([])
   })
   it('counts a scene', () => {
-    expect(ids(myLines(s, 'b'))).toEqual(['2', '5', '6'])
-    expect(sceneStats(s, 'b', new Map())).toMatchObject({ lines: 3, new: 3, pct: 0 })
+    expect(ids(myLines(s, ['b']))).toEqual(['2', '5', '6'])
+    expect(sceneStats(s, ['b'], new Map())).toMatchObject({ lines: 3, new: 3, pct: 0 })
     const solid = feed(go(100, 0), go(100, 1))
-    expect(sceneStats(s, 'b', new Map([['2', solid], ['5', feed(go(30, 0))]]))).toMatchObject({ solid: 1, shaky: 1, new: 1, pct: 33 })
-    expect(sceneStats(s, 'b', new Map(['2', '5', '6'].map(i => [i, solid]))).pct).toBe(100)
+    expect(sceneStats(s, ['b'], new Map([['2', solid], ['5', feed(go(30, 0))]]))).toMatchObject({ solid: 1, shaky: 1, new: 1, pct: 33 })
+    expect(sceneStats(s, ['b'], new Map(['2', '5', '6'].map(i => [i, solid]))).pct).toBe(100)
     expect(sceneStats(s, undefined, new Map()).lines).toBe(0)
   })
   it('chooses what to run next', () => {
@@ -130,7 +130,7 @@ describe('finding lines', () => {
     expect(ids(pickCues(ls, m, 100, 2))).toEqual(['t', 'q'])
   })
   it('lists long speeches', () => {
-    const play = { me: 'a', scenes: [scene(line('1', 'a', JAQUES), line('2', 'b', JAQUES), line('3', 'a', 'Short.'))] } as Play
+    const play = { me: ['a'], scenes: [scene(line('1', 'a', JAQUES), line('2', 'b', JAQUES), line('3', 'a', 'Short.'))] } as Play
     expect(speeches(play).map(x => [x.line.id, x.words > 40])).toEqual([['1', true]])
   })
 })

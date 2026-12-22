@@ -1,13 +1,16 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { asStaged, countWords, myLines, pickCues, sceneStats, speeches, status } from '../core/practice'
-import { isLine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
-import { Who } from './add'
+import { isLine, isMine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
+import { myParts, named, Tile, Who } from './cast'
 import { gel, PLAIN } from './gels'
 import { go, playPath, plural, usePlay, type Loaded } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet } from './kit'
 import { overall } from './library'
-import { StartDrill } from './scene'
-import { Cast, useCasting } from './voices'
+import { lipsFor, Mouth } from './mouth'
+import { lastScene, StartDrill } from './scene'
+import { ShareSheet } from './share'
+import { actingFits } from '../importer/direct'
+import { Cast, useCasting, useHear } from './voices'
 import { ItemText } from './words'
 
 const TABS = [['sections', 'Sections'], ['speeches', 'Speeches'], ['cast', 'Voices'], ['script', 'Script']] as const
@@ -16,25 +19,27 @@ export function PlayPage({ id, tab }: { id: string; tab: string }) {
   const { data, update } = usePlay(id)
   const casting = useCasting(data?.play, update)
   const [swap, setSwap] = useState(false)
+  const [share, setShare] = useState(false)
   if (data === undefined) return <div className="page"><p className="muted">Opening…</p></div>
   if (!data) return <Gone />
   const { play, progress } = data
-  const me = play.characters.find(c => c.id === play.me)
+  const parts = myParts(play), me = parts[0]
   if (!me) return (
     <div className="page narrow"><header className="top"><IconBtn icon="back" label="Back" onClick={() => go('')} /><h1>Who are you playing?</h1></header>
-      <Who play={play} warnings={[]} onPick={c => void update(p => ({ ...p, me: c }))} /></div>
+      <Who play={play} warnings={[]} onPick={me => void update(p => ({ ...p, me }))} /></div>
   )
   const t = overall(play, progress)
+  const at = asStaged(play).scenes.find(s => s.id === lastScene(play.id))
   const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
   return (
     <div className="page" style={{ '--gel': gel(me.colour) } as CSSProperties}>
       <div className="banner">
-        <header className="top"><IconBtn icon="back" label="All plays" onClick={() => go('')} /><IconBtn icon="gear" label="Settings" onClick={() => go('settings')} /></header>
+        <header className="top"><IconBtn icon="back" label="All plays" onClick={() => go('')} /><span className="spacer" /><IconBtn icon="share" label="Share with the cast" onClick={() => setShare(true)} /><IconBtn icon="gear" label="Settings" onClick={() => go('settings')} /></header>
+        <div className="face"><Mouth lips={lipsFor(me)} colour={me.colour} open={.55} /></div>
         <h1>{play.title}</h1>
-        <div className="foot">
-          <button type="button" className="part" onClick={() => setSwap(true)}>You’re playing <b>{me.name}</b></button>
-          <div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
-        </div>
+        <button type="button" className="part" onClick={() => setSwap(true)}>You’re playing <b>{named(parts.map(c => c.name))}</b></button>
+        <div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
+        {at && <a className="btn main carry" href={`#/${playPath(id, `scene/${encodeURIComponent(at.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{at.title}”</span></a>}
       </div>
       <nav className="tabs" aria-label="Play">
         {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
@@ -42,7 +47,8 @@ export function PlayPage({ id, tab }: { id: string; tab: string }) {
       {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
       {casting.problem && tab !== 'cast' && <Note kind="warn">{casting.problem}</Note>}
       {tab === 'speeches' ? <Speeches {...data} /> : tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script {...data} update={update} /> : <Sections {...data} />}
-      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={c => { void update(p => ({ ...p, me: c })); setSwap(false) }} /></Sheet>}
+      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={me => { void update(p => ({ ...p, me })); setSwap(false) }} /></Sheet>}
+      {share && <ShareSheet play={play} onClose={() => setShare(false)} />}
     </div>
   )
 }
@@ -59,6 +65,7 @@ function Sections({ play, progress }: Loaded) {
     const pick = new Set(pickCues(due.map(x => x.line), progress, Date.now(), 12).map(l => l.id))
     return due.filter(x => pick.has(x.line.id))
   }, [staged, progress])
+  const face = (id: string) => play.characters.find(c => c.id === id)
   let act = ''
   return (
     <section>
@@ -73,9 +80,12 @@ function Sections({ play, progress }: Loaded) {
             <li key={scene.id}>
               {head && <h2 className="act">{head}</h2>}
               <a href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`} className={t.lines ? '' : 'off'}>
-                <div><h3>{scene.title}</h3>{scene.summary && <p>{scene.summary}</p>}</div>
-                {t.lines ? <div className="stat"><b>{t.lines}</b><span>{t.lines === 1 ? 'line' : 'lines'}</span><Bar pct={t.pct} label="Learned" /></div> : <span className="muted small">You’re not in it</span>}
-                <Icon name="chevron" size={18} />
+                <h3>{scene.title}</h3>
+                {scene.summary && <p>{scene.summary}</p>}
+                <div className="foot">
+                  <span className="faces" aria-hidden="true">{[...new Set(scene.items.filter(isLine).flatMap(l => l.who))].sort((a, b) => Number(!!play.me?.includes(b)) - Number(!!play.me?.includes(a))).slice(0, 6).map(w => { const c = face(w); return c && <Tile key={w} c={c} /> })}</span>
+                  {t.lines ? <span className="stat"><Bar pct={t.pct} label="Learned" /><b>{plural(t.lines, 'line')}</b></span> : <span className="muted small">You’re not in it</span>}
+                </div>
               </a>
             </li>
           )
@@ -115,7 +125,7 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
   const only = want === 'flags' && !flags ? 'all' : want
   const words = find.trim().toLowerCase()
   const text = (i: Item) => (isLine(i) ? i.segs.map(s => s.t).join(' ') : i.text)
-  const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag && !i.cut : isLine(i) && i.who.includes(play.me!))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
+  const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag && !i.cut : isMine(i, play.me))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
   const name = (id: string) => play.characters.find(c => c.id === id)
   return (
     <section className="script">
@@ -131,9 +141,9 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
           <div key={s.id} className="scene">
             <h2>{s.title}</h2>
             {items.map(i => {
-              const st = isLine(i) && i.who.includes(play.me!) ? status(progress.get(i.id)) : undefined
+              const st = isMine(i, play.me) ? status(progress.get(i.id)) : undefined
               return (
-                <button type="button" key={i.id} className={`it ${i.kind} ${isLine(i) && i.who.includes(play.me!) ? 'mine' : ''} ${i.cut ? 'cut' : ''} ${i.flag ? 'flagged' : ''}`} style={{ '--gel': isLine(i) ? gel(name(i.who[0])?.colour) : PLAIN } as CSSProperties} onClick={() => setEdit({ scene: s, item: i })}>
+                <button type="button" key={i.id} className={`it ${i.kind} ${isMine(i, play.me) ? 'mine' : ''} ${i.cut ? 'cut' : ''} ${i.flag ? 'flagged' : ''}`} style={{ '--gel': isLine(i) ? gel(name(i.who[0])?.colour) : PLAIN } as CSSProperties} onClick={() => setEdit({ scene: s, item: i })}>
                   {isLine(i) && <b>{i.who.map(w => name(w)?.name).join(' & ')}{st === 'solid' && <Icon name="check" size={14} />}</b>}
                   <span className="t"><ItemText item={i} /></span>
                   {i.flag && <small className="flag"><Icon name="flag" size={14} />{i.flag}</small>}
@@ -158,6 +168,9 @@ export const toSegs = (t: string): LineItem['segs'] => t.split(/(\[[^\]]*\])/).m
 function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Play; scene: Scene; item: Item; after?: string; onClose: () => void; onAdd: (who: string, page?: number) => void; update: (f: (p: Play) => Play) => Promise<void> }) {
   const [text, setText] = useState(isLine(item) ? toText(item) : item.text)
   const [who, setWho] = useState(isLine(item) ? item.who[0] : '')
+  const [acting, setActing] = useState(isLine(item) ? item.acting ?? spoken(item) : '')
+  const { hear, busy, said } = useHear(play)
+  const [tries, setTries] = useState(0)
   const [problem, setProblem] = useState('')
   const change = (f: (items: Item[]) => Item[], then = onClose) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) }))
     .then(then, () => setProblem('That couldn’t be saved. This device may be out of room.'))
@@ -165,15 +178,24 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
   const same = isLine(item) && text.trim() === toText(item)
   const edited = (i: Item): Item => {
     const t = text.trim(), base = { id: i.id, page: i.page, cut: i.cut }
-    return who ? { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t) } : { ...base, kind: 'dir', text: t }
+    if (!who) return { ...base, kind: 'dir', text: t }
+    const next: LineItem = { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t), ...(isLine(i) && i.take && { take: i.take }) }
+    return actingFits(next, acting) ? { ...next, acting: acting.trim() } : next
   }
   const save = () => {
     if (after) return text.trim() ? change(items => items.flatMap(i => (i.id === after ? [i, edited(item)] : [i]))) : onClose()
     if (!text.trim()) return swap({ cut: true })
     return change(items => items.map(i => (i.id === item.id ? edited(i) : i)))
   }
+  /** The voice has another go at it, and the sheet stays open to judge it. */
+  const retake = async () => {
+    const next = { ...edited(item), take: (isLine(item) ? item.take ?? 0 : 0) + tries + 1 } as LineItem
+    setTries(tries + 1)
+    await change(items => items.map(i => (i.id === item.id ? next : i)), () => {})
+    void hear(next)
+  }
   const addAfter = () => {
-    const next = () => onAdd(who || play.me!, item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
+    const next = () => onAdd(who || play.me![0], item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
     // Whatever they had already changed here is kept.
     return untouched || !text.trim() ? next() : change(items => items.map(i => (i.id === item.id ? edited(i) : i)), next)
   }
@@ -181,9 +203,18 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
     <Sheet title={after ? 'Add a line' : isLine(item) ? 'Edit this line' : 'Edit this direction'} onClose={onClose}>
       {problem && <Note kind="warn">{problem}</Note>}
       {item.flag && <Note><b>Check this:</b> {item.flag}</Note>}
-      {!!item.page && !after && <p className="muted small">Page {item.page} of the file.</p>}
+      {!!item.page && !after && <p className="muted small">Page {item.page}.</p>}
       <label className="field"><span>Who says it</span><select value={who} onChange={e => setWho(e.target.value)}>{play.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">Nobody: it’s a stage direction</option></select></label>
       <label className="field"><span>{who ? 'The words. Put directions in [square brackets].' : 'The direction'}</span><textarea rows={Math.min(12, 3 + Math.ceil(countWords(text) / 9))} value={text} onChange={e => setText(e.target.value)} /></label>
+      {who && !after && !!text.trim() && (
+        <details className="acting">
+          <summary>How the voice plays it</summary>
+          <label className="field"><span>Put acting notes in [square brackets], anywhere in the line.</span><textarea rows={Math.min(10, 2 + Math.ceil(countWords(acting) / 9))} value={acting} onChange={e => setActing(e.target.value)} /></label>
+          {!actingFits({ id: '', kind: 'line', who: [who], segs: toSegs(text) }, acting) && <p className="small near">The words here don’t match the line, so the voice will play it without notes.</p>}
+          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear(edited(item) as LineItem)}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={() => void retake()}>Another take</Btn>}</div>
+          {said && <Note kind="warn">{said}</Note>}
+        </details>
+      )}
       <div className="row">
         <Btn kind="main" onClick={() => void save()}>Save</Btn>
         {item.flag && <Btn onClick={() => void swap({})}>It’s right as it is</Btn>}

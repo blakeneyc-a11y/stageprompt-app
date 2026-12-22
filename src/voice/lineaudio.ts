@@ -1,6 +1,7 @@
 /** Turns lines into clips: what to send, what it costs, and never paying for the same words twice. */
 import type { CastVoice, Item, LineItem, Play, Settings, VoiceBrief, VoiceModel } from '../core/types'
-import { isLine, spoken } from '../core/types'
+import { DEFAULT_SETTINGS, isLine, isMine, spoken } from '../core/types'
+import { asStaged } from '../core/practice'
 import { DEFAULT_SPEECH, VoiceError, type SpeechSettings, type VoiceClient } from './elevenlabs'
 
 /** Where clips are kept. src/store/db.ts provides this. */
@@ -23,10 +24,14 @@ function cyrb53(s: string, seed: number): number {
   return 4294967296 * (2097151 & b) + (a >>> 0)
 }
 
-export function audioKey(voiceId: string, model: VoiceModel, text: string, settings: SpeechSettings = DEFAULT_SPEECH): string {
-  const s = [voiceId, model, settings.stability, settings.similarity_boost, text].join('\u0001')
+export function audioKey(voiceId: string, model: VoiceModel, text: string, settings: SpeechSettings = DEFAULT_SPEECH, take = 0): string {
+  const s = [voiceId, model, settings.stability, settings.similarity_boost, text, ...(take > 0 ? [take] : [])].join('\u0001')
   return cyrb53(s, 1).toString(36) + cyrb53(s, 2).toString(36)
 }
+
+/** Lower is more expressive and less predictable. */
+const STABILITY: Record<Settings['acting'], number> = { plain: 0.6, acted: 0.4, big: 0.25 }
+export const speechFor = (acting: Settings['acting']): SpeechSettings => ({ ...DEFAULT_SPEECH, stability: STABILITY[acting] })
 
 // ---------------------------------------------------------------- directions → delivery
 
@@ -70,6 +75,7 @@ export function tidy(s: string): string {
   return s
     .replace(/[[\]{}<>]/g, ' ') // brackets would be taken for audio tags
     .replace(/[*_]+/g, '')
+    .replace(/(?<![\p{L}\p{N}])\/|\/(?![\p{L}\p{N}])/gu, ' ') // marks where the next person cuts in; "either/or" stays
     .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
     .replace(/(\.\s*){3,}|…+/g, '… ')
     .replace(/\s*(-{2,}|—|–(?!\d)|(?<=\s)-(?=\s))\s*/g, ' — ')
@@ -79,15 +85,99 @@ export function tidy(s: string): string {
 }
 const sayable = (s: string) => /[\p{L}\p{N}]/u.test(s)
 
-export type TextPart = { by: 'actor' | 'narrator'; text: string }
+export type TextPart = {
+  by: 'actor' | 'narrator'
+  text: string
+  /** The script's own words, no notes. */
+  plain: string
+}
+const unnoted = (s: string) => s.replace(/\[[^\][]*\]/g, ' ').replace(/\s+/g, ' ').trim()
+const narrated = (direction: string): TextPart => {
+  const t = tidy(direction.replace(/[()]/g, ' ')), text = /[.!?…]$/.test(t) ? t : `${t}.`
+  return { by: 'narrator', text, plain: text }
+}
 
-/** Splits a line into what the actor says (with tags) and, if wanted, what the narrator reads. */
-export function lineParts(line: LineItem, readDirections: boolean, tags = true): TextPart[] {
+// ---- acting notes ----
+
+const NOTE = /\[([^\][]*)\]/g
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}'’ʼ]*/gu
+const fold = (w: string) => w.normalize('NFKD').replace(/[\p{M}'’ʼ]/gu, '').toLowerCase()
+const wordsIn = (s: string) => (s.match(WORD) ?? []).map(fold)
+const MAX_NOTE = 80
+
+const PAUSE = /\b(pause|beat|silence)$/i
+/** Over in a moment, so the manner before it still holds after: "[a small laugh]", "[sighs softly]". */
+const MOMENT = /^(\S+ ){0,3}((laugh|chuckle|giggle|cackle|sigh|gasp|exhale|inhale|gulp|snort|sniff|sob|swallow|cough|groan|breath)s?|clears (\w+ )?throat|breathes (in|out))( \w+ly)?$/i
+/** "[under his breath]" and "[holding back a sob]" go on for as long as the words do. */
+const LASTING = /\b(under|out of|below)\b|\b(?!catching|taking|drawing)\w+ing\b/i
+const isMoment = (n: string) => MOMENT.test(n) && !LASTING.test(n)
+/** Something to hear even with no words after it. */
+const isNoise = (n: string) => isMoment(n) || /^(crying|sobbing|weeping|laughing)$/i.test(n)
+
+function tidyNote(n: string): string {
+  const t = tidy(n)
+  return !sayable(t) ? '' : t.length > MAX_NOTE ? t.slice(0, MAX_NOTE).replace(/[\s,;]+\S*$/, '') : t
+}
+
+/** The line as the acting notes have it, cut where the narrator comes in. Undefined when the notes don't fit the words. */
+function actedParts(line: LineItem, readDirections: boolean): TextPart[] | undefined {
+  if (!line.acting) return
+  const text = line.acting.replace(/<[^<>]*>|\{[^{}]*\}/g, ' ')
+  // Same length as the text, so that word positions hold in both.
+  const at = [...text.replace(NOTE, n => ' '.repeat(n.length)).matchAll(WORD)]
+  const script = line.segs.filter(s => s.k === 'say').flatMap(s => wordsIn(tidy(s.t)))
+  if (at.length !== script.length || at.some((m, i) => fold(m[0]) !== script[i])) return
+
+  const parts: TextPart[] = []
+  let from = 0, count = 0, plain = '', inForce = ''
+  const perform = (to: number) => {
+    const before = inForce
+    let out = '', said = false, led = false
+    text.slice(from, to).split(NOTE).forEach((piece, i) => {
+      if (i % 2) {
+        const note = tidyNote(piece)
+        if (!note) return
+        if (!isMoment(note) && !PAUSE.test(note)) { inForce = note; led ||= !said }
+        out += ` [${note}]`
+        return
+      }
+      const t = tidy(piece)
+      if (!t) return
+      said ||= sayable(t)
+      out += (/^[,.;:!?…]/.test(t) ? '' : ' ') + t
+    })
+    // A note after the last word colours nothing, unless it is a sound.
+    for (let m; (m = /\s*\[([^\][]*)\]$/.exec(out)) && !isNoise(m[1]);) out = out.slice(0, m.index)
+    out = out.trim()
+    if (said) parts.push({ by: 'actor', text: before && !led ? `[${before}] ${out}` : out, plain: tidy(plain) })
+    else if ([...out.matchAll(NOTE)].some(m => isNoise(m[1]))) parts.push({ by: 'actor', text: out, plain: '' })
+    from = to
+    plain = ''
+  }
+  /** Just past the last word spoken so far and the punctuation that belongs to it. */
+  const here = () => {
+    if (!count) return 0
+    const end = at[count - 1].index + at[count - 1][0].length
+    return end + /^[^\s[\p{L}\p{N}]*(\s+[^\s[\p{L}\p{N}"“'‘(]+(?=\s|\[|$))*/u.exec(text.slice(end))![0].length
+  }
+  for (const seg of line.segs) {
+    if (seg.k === 'say') { plain += ` ${seg.t}`; count += wordsIn(tidy(seg.t)).length }
+    else if (readDirections && sayable(seg.t)) { perform(here()); parts.push(narrated(seg.t)) }
+    else if (isPause(seg.t) && plain) plain += ' …'
+  }
+  perform(text.length)
+  return parts
+}
+
+/** Splits a line into what the actor says (with notes, unless `acted` is false) and, if wanted, what the narrator reads. */
+export function lineParts(line: LineItem, readDirections: boolean, acted = true): TextPart[] {
+  const performed = acted ? actedParts(line, readDirections) : undefined
+  if (performed) return performed
   const parts: TextPart[] = []
   let buf = '', delivery = ''
   const flush = () => {
-    const words = buf.replace(/\[[a-z ]+\]/g, '')
-    if (sayable(words) || /\[(laughs|crying|sighs|gasps|exhales|gulps|snorts)\]/.test(buf)) parts.push({ by: 'actor', text: buf.replace(/\s+/g, ' ').trim() })
+    const plain = unnoted(buf)
+    if (sayable(plain) || /\[(laughs|crying|sighs|gasps|exhales|gulps|snorts)\]/.test(buf)) parts.push({ by: 'actor', text: buf.replace(/\s+/g, ' ').trim(), plain })
     buf = ''
   }
   for (const seg of line.segs) {
@@ -100,10 +190,9 @@ export function lineParts(line: LineItem, readDirections: boolean, tags = true):
     }
     if (readDirections && sayable(seg.t)) {
       flush()
-      const t = tidy(seg.t.replace(/[()]/g, ' '))
-      parts.push({ by: 'narrator', text: /[.!?…]$/.test(t) ? t : `${t}.` })
+      parts.push(narrated(seg.t))
     } else if (isPause(seg.t) && buf) buf += ' …'
-    const hit = tags ? tagFor(seg.t) : undefined
+    const hit = acted ? tagFor(seg.t) : undefined
     // Sounds happen where they're written; a manner waits for the words it colours.
     // With the narrator reading, everything waits: "(She laughs.)" comes before the laugh.
     if (hit) { if (hit.sound && !readDirections) buf += ` ${hit.tag}`; else delivery = hit.tag }
@@ -122,7 +211,7 @@ export function ttsText(line: LineItem, { withDirections = false }: { withDirect
 export type PlanItem = {
   key: string
   text: string
-  /** The same words without audio tags, for the device's own voice. */
+  /** The script's words without notes or stress marks, for the device's own voice. */
   plain: string
   /** Absent until the play has been cast. */
   voice?: CastVoice
@@ -137,27 +226,32 @@ export type PlanItem = {
   /** Position in the cast, narrator last. Keeps device voices apart. */
   voiceIndex: number
   model: VoiceModel
+  speech: SpeechSettings
   playId: string
   previousText?: string
   nextText?: string
 }
 
+/** What decides how a clip sounds, besides the voice. */
+export type SoundSettings = Pick<Settings, 'voiceModel' | 'readDirections'> & Partial<Pick<Settings, 'acting'>>
+
 /** Every clip needed to run these items, in order. The person's own lines are left out unless asked for. */
 export function planScene(
-  items: Item[], play: Play, settings: Pick<Settings, 'voiceModel' | 'readDirections'>,
+  items: Item[], play: Play, settings: SoundSettings,
   { includeMe = false }: { includeMe?: boolean } = {},
 ): PlanItem[] {
   const out: PlanItem[] = []
-  const model = settings.voiceModel
+  const model = settings.voiceModel, acting = settings.acting ?? DEFAULT_SETTINGS.acting
   const cast = new Map(play.characters.map((c, i) => [c.id, { c, i }]))
   let cue = ''
 
-  const add = (text: string, item: Item, who: string[], byNarrator: boolean, context: { previousText?: string; nextText?: string }) => {
+  const add = ({ by, text, plain }: TextPart, item: Item, who: string[], context: { previousText?: string; nextText?: string }) => {
+    const byNarrator = by === 'narrator'
     const speaker = byNarrator ? undefined : who.map(id => cast.get(id)).find(Boolean)
     const voice = byNarrator || !speaker ? play.narrator.voice : speaker.c.voice
+    const speech = speechFor(byNarrator ? 'plain' : acting)
     out.push({
-      key: audioKey(voice?.voiceId ?? '', model, text), text,
-      plain: text.replace(/\[[a-z ]+\]/g, ' ').replace(/\s+/g, ' ').trim(),
+      key: audioKey(voice?.voiceId ?? '', model, text, speech, byNarrator || !isLine(item) ? 0 : item.take), text, plain, speech,
       voice, chars: text.length, kind: byNarrator ? 'dir' : 'line', itemId: item.id,
       characterId: speaker?.c.id, who: byNarrator ? [] : who,
       brief: speaker?.c.brief ?? play.narrator.brief, voiceIndex: speaker?.i ?? play.characters.length,
@@ -167,17 +261,18 @@ export function planScene(
 
   for (const item of items) {
     if (!isLine(item)) {
-      if (settings.readDirections && sayable(item.text)) add(tidy(item.text.replace(/^\s*\(|\)\s*$/g, '')), item, [], true, {})
+      const text = tidy(item.text.replace(/^\s*\(|\)\s*$/g, ''))
+      if (settings.readDirections && sayable(text)) add({ by: 'narrator', text, plain: text }, item, [], {})
       continue
     }
-    if (includeMe || !play.me || !item.who.includes(play.me)) {
-      const parts = lineParts(item, settings.readDirections)
+    if (includeMe || !isMine(item, play.me)) {
+      const parts = lineParts(item, settings.readDirections, acting !== 'plain')
       parts.forEach((p, i) => {
-        if (p.by === 'narrator') return add(p.text, item, item.who, true, {})
+        if (p.by === 'narrator') return add(p, item, item.who, {})
         // The words around it help the voice find the sense: the cue before, the rest of the line after.
-        const before = parts.slice(0, i).filter(x => x.by === 'actor').at(-1)?.text ?? cue
-        const after = parts.slice(i + 1).find(x => x.by === 'actor')?.text
-        add(p.text, item, item.who, false, {
+        const before = parts.slice(0, i).filter(x => x.by === 'actor' && x.plain).at(-1)?.plain ?? cue
+        const after = parts.slice(i + 1).find(x => x.by === 'actor' && x.plain)?.plain
+        add(p, item, item.who, {
           ...(before && { previousText: before.slice(-300) }), ...(after && { nextText: after.slice(0, 300) }),
         })
       })
@@ -185,6 +280,14 @@ export function planScene(
     cue = tidy(spoken(item)) || cue
   }
   return out
+}
+
+/** Keys of every clip the play can use with these settings, whoever is playing whom. For packing a copy for the cast. */
+export function keysFor(play: Play, settings: SoundSettings): Set<string> {
+  const items = asStaged(play).scenes.flatMap(s => s.items)
+  // A line fed to the person learning it is never cut up by directions, so those whole clips are wanted too.
+  const plans = [...new Set([settings.readDirections, false])].map(readDirections => planScene(items, play, { ...settings, readDirections }, { includeMe: true }))
+  return new Set(plans.flat().filter(p => p.voice).map(p => p.key))
 }
 
 /** v4 costs one credit a character, Turbo half. */
@@ -253,7 +356,7 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
       if (!item.voice) throw new VoiceError('voice-missing', 'No voice has been chosen for this character yet.')
       const made = await client.tts({
         voiceId: item.voice.voiceId, ownerId: item.voice.ownerId, voiceName: item.voice.name,
-        text: item.text, model: item.model, settings: DEFAULT_SPEECH, seed: cyrb53(item.key, 3) % 4294967296,
+        text: item.text, model: item.model, settings: item.speech, seed: cyrb53(item.key, 3) % 4294967296,
         previousText: item.previousText, nextText: item.nextText, urgency,
       })
       try { await store.putAudio(item.key, made, { chars: item.chars, playId: item.playId }) } catch { unsaved.set(item.key, made) }

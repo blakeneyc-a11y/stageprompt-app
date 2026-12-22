@@ -13,7 +13,7 @@ export type RawItem =
   | { kind: 'act'; text: string; page?: number }
   | { kind: 'scene'; text: string; page?: number }
 
-export type CastEntry = { name: string; aliases?: string[]; description?: string; brief: VoiceBrief }
+export type CastEntry = { name: string; aliases?: string[]; description?: string; brief: VoiceBrief; /** The script's label for whoever doubles this part. */ playedBy?: string }
 
 export type Section = {
   /** Index into the item list handed to the sectioning step. */
@@ -111,10 +111,10 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
     const same = cast.exact(c.name)
     if (same === undefined) {
       const i = cast.add(displayName(c.name))
-      cast.people[i].aliases.push(...(c.aliases ?? []))
+      cast.people[i].aliases.push(...aliasesOf(c))
       entries[i] = c
     } else {
-      cast.people[same].aliases.push(...(c.aliases ?? []))
+      cast.people[same].aliases.push(...aliasesOf(c))
       if (!entries[same]?.brief.traits.length) entries[same] = c
     }
   }
@@ -191,6 +191,7 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
   for (const s of scenes) for (const i of s.items) if (i.kind === 'line') for (const w of i.who) count[Number(w)]++
   const order = cast.people.map((_, i) => i).filter(i => count[i] > 0).sort((x, y) => count[y] - count[x] || x - y)
   const ids = new Map<number, string>()
+  const tracks = tracksOf(order.map(i => ({ i, name: cast.people[i].name, playedBy: entries[i]?.playedBy })))
   const characters = order.map((i, rank): Character => {
     const { name, aliases } = cast.people[i], entry = entries[i]
     let id = slug(name)
@@ -200,6 +201,7 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
     return {
       id, name, colour: rank % COLOURS, brief: entry?.brief ?? { ...NEUTRAL },
       ...(other.length && { aliases: other }), ...(entry?.description && { description: entry.description }),
+      ...(tracks.has(i) && { track: tracks.get(i) }),
     }
   })
   for (const s of scenes) for (const i of s.items) if (i.kind === 'line') i.who = i.who.map(w => ids.get(Number(w))!)
@@ -216,6 +218,22 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
       ...(a.source && { source: a.source }), createdAt: at, updatedAt: at,
     },
   }
+}
+
+/** "ACTOR FOUR" plays the part but isn't another name for it, and may have lines of their own. */
+const aliasesOf = (c: CastEntry) => (c.aliases ?? []).filter(a => !c.playedBy || nameKey(a) !== nameKey(c.playedBy) || nameKey(a) === nameKey(c.name))
+
+/** Who doubles what. A track only means something when it covers two or more people who speak. */
+function tracksOf(people: { i: number; name: string; playedBy?: string }[]): Map<number, string> {
+  const labels = new Map<string, string>()
+  for (const p of people) if (p.playedBy && !labels.has(nameKey(p.playedBy))) labels.set(nameKey(p.playedBy), displayName(p.playedBy))
+  const covers = new Map<string, number[]>()
+  for (const p of people) {
+    // "Actor Four" with lines of their own belongs with the parts Actor Four plays, even if the survey forgot to say so.
+    const key = nameKey(p.playedBy || p.name)
+    if (labels.has(key)) covers.set(key, [...(covers.get(key) ?? []), p.i])
+  }
+  return new Map([...covers].filter(([, who]) => who.length > 1).flatMap(([key, who]) => who.map(i => [i, labels.get(key)!] as const)))
 }
 
 /** Which of the script's own scenes the sections cut into more than one piece. */

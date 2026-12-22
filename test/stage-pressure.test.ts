@@ -14,7 +14,7 @@ const tick = (ms = 5) => new Promise(r => setTimeout(r, ms))
 function hands(items: Scene['items'], cfg: Partial<Config> = {}, more: Partial<Deps> = {}) {
   const scene: Scene = { id: 's', title: 'T', items }
   const voice = (id: string) => ({ provider: 'elevenlabs' as const, voiceId: id, name: id })
-  const play: Play = { id: 'p', title: 'P', me: 'ned', characters: [{ id: 'ned', name: 'Ned', brief, colour: 0, voice: voice('n') }, { id: 'ada', name: 'Ada', brief, colour: 1, voice: voice('a') }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
+  const play: Play = { id: 'p', title: 'P', me: ['ned'], characters: [{ id: 'ned', name: 'Ned', brief, colour: 0, voice: voice('n') }, { id: 'ada', name: 'Ada', brief, colour: 1, voice: voice('a') }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
   const spokenAloud: string[] = [], attempts: { score: number; prompted: boolean }[] = []
   let endClip: (() => void) | undefined
   let ear: { o: ListenOptions; ok: (h: Heard) => void } | undefined

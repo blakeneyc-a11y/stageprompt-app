@@ -1,5 +1,5 @@
 // Keeps the app itself on the device so rehearsals work without signal. Never touches scripts, keys or voice traffic.
-const CACHE = 'offbook-app-1'
+const CACHE = 'offbook-app-2'
 addEventListener('install', () => skipWaiting())
 addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k); await clients.claim() })()))
 addEventListener('fetch', e => {

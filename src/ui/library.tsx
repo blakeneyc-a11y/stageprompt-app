@@ -3,9 +3,12 @@ import { asStaged, sceneStats } from '../core/practice'
 import { isLine, type LineProgress, type Play } from '../core/types'
 import { deletePlay, getProgress, listPlays } from '../store/db'
 import { exportPlay } from '../store/backup'
-import { gel, PLAIN } from './gels'
+import { myParts, named, Poster } from './cast'
+import { gel } from './gels'
 import { ago, go, playPath, plural, useKeys } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Mark, Note, Sheet } from './kit'
+import { Mouth } from './mouth'
+import { ShareSheet } from './share'
 
 type Row = { play: Play; progress: Map<string, LineProgress> }
 
@@ -35,6 +38,7 @@ export async function saveFile(name: string, blob: Blob): Promise<'done' | 'tap'
 export function Library() {
   const [rows, setRows] = useState<Row[]>()
   const [menu, setMenu] = useState<Play>()
+  const [sharing, setSharing] = useState(false)
   const [problem, setProblem] = useState('')
   const keys = useKeys()
   const load = async () => {
@@ -53,38 +57,44 @@ export function Library() {
       {problem && <Note kind="warn">{problem}</Note>}
       {rows?.length === 0 && (
         <section className="hello">
-          <h2>Learn your lines with the rest of the cast in the room.</h2>
-          <p>Add a script and say who you’re playing. Everyone else gets a voice. You say your part, and the app tells you what you got wrong.</p>
+          <div>
+            <h2>Learn your lines with the rest of the cast in the room.</h2>
+            <p>Add a script and say who you’re playing. Everyone else gets a voice. You say your part, and the app tells you what you got wrong.</p>
+            <a className="btn main" href="#/add"><Icon name="plus" size={20} />Add a script</a>
+          </div>
+          <Mouth open={.62} talk colour={0} />
         </section>
       )}
       <ul className="posters">
         {rows?.map(({ play, progress }) => {
-          const me = play.characters.find(c => c.id === play.me), t = overall(play, progress)
+          const parts = myParts(play), t = overall(play, progress)
           return (
-            <li key={play.id} className="poster" style={{ '--gel': me ? gel(me.colour) : PLAIN } as CSSProperties}>
+            <li key={play.id} className="poster" style={{ '--gel': gel(parts[0]?.colour) } as CSSProperties}>
               <a href={`#/${playPath(play.id)}`}>
-                <h2>{play.title}</h2>
-                {play.author && <p className="by">{play.author}</p>}
-                <div className="foot">
-                  <p>{me ? <>You’re playing <b>{me.name}</b></> : 'Choose your part'}</p>
-                  {me && <><Bar pct={t.pct} label="Learned so far" /><p className="small">{t.solid} of {plural(t.lines, 'line')} solid</p></>}
+                <Poster play={play} />
+                <div className="bill">
+                  <h2>{play.title}</h2>
+                  {play.author && <p className="by">{play.author}</p>}
+                  <p className="as">{parts.length ? <>You’re playing <b>{named(parts.map(c => c.name))}</b></> : 'Choose your part'}</p>
+                  {parts.length > 0 && <div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>}
                 </div>
               </a>
               <IconBtn icon="dots" label={`More for ${play.title}`} onClick={() => setMenu(play)} />
             </li>
           )
         })}
-        {rows && <li className="poster add"><a href="#/add"><Icon name="plus" size={34} /><h2>Add a script</h2><p>PDF, Word or text. Or a play file from another device.</p></a></li>}
+        {!!rows?.length && <li className="poster add"><a href="#/add"><Icon name="plus" size={34} /><h2>Add a script</h2><p>PDF, Word or text. Or a play file someone sent you.</p></a></li>}
       </ul>
       {rows && !keys.elevenlabs && (
         <Note>Realistic voices need your ElevenLabs key. Until then you’ll hear this device’s own voices. <a href="#/settings">Add your key</a></Note>
       )}
-      {menu && <PlayMenu play={menu} onClose={() => { setMenu(undefined); void load() }} />}
+      {menu && !sharing && <PlayMenu play={menu} onShare={() => setSharing(true)} onClose={() => { setMenu(undefined); void load() }} />}
+      {menu && sharing && <ShareSheet play={menu} onClose={() => { setSharing(false); setMenu(undefined) }} />}
     </div>
   )
 }
 
-function PlayMenu({ play, onClose }: { play: Play; onClose: () => void }) {
+function PlayMenu({ play, onClose, onShare }: { play: Play; onClose: () => void; onShare: () => void }) {
   const [sure, setSure] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
@@ -98,6 +108,8 @@ function PlayMenu({ play, onClose }: { play: Play; onClose: () => void }) {
   return (
     <Sheet title={play.title} onClose={onClose}>
       <p className="muted">{plural(lines, 'line')}, {plural(play.characters.length, 'character')}. Last changed {ago(play.updatedAt)}.</p>
+      <h3>For the rest of the cast</h3>
+      <div className="row"><Btn kind="main" icon="share" onClick={onShare}>Share with the cast</Btn></div>
       <h3>Use it on another device</h3>
       <p>Save a file here, move it across (AirDrop works), then choose <b>Add a script</b> there. Your progress goes too.</p>
       <div className="row">

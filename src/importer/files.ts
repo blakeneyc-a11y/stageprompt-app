@@ -426,10 +426,59 @@ export function planParts(first: number, last: number, perPart: number, overlap:
   return parts
 }
 
-export async function extractPages(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
+/** How the sheets of a scan sit in the file. */
+export type Sheets = {
+  /** Degrees clockwise that bring a sheet upright. */
+  turn: 0 | 90 | 180 | 270
+  /** Once upright, each sheet holds two script pages side by side. */
+  twoUp: boolean
+  /** Where the fold between those two lies, as a share of the width. An open book is rarely laid dead centre on the glass. */
+  fold: number
+}
+
+/** With `sheets`, each page comes out upright, and a sheet of two script pages becomes two pages, left then right. */
+export async function extractPages(bytes: Uint8Array, pages: number[], sheets?: Sheets): Promise<Uint8Array> {
   const { PDFDocument } = await import('pdf-lib')
   const src = await PDFDocument.load(bytes, { updateMetadata: false })
-  return copyPages(src, pages)
+  return sheets && (sheets.turn || sheets.twoUp) ? uprightPages(src, pages, sheets) : copyPages(src, pages)
+}
+
+/**
+ * The fold drifts from sheet to sheet, so each half reaches this share of the width past it. Whatever one half
+ * still cuts off shows at the edge of the other, and the two always travel together.
+ */
+const OVERLAP = 0.05
+
+async function uprightPages(src: import('pdf-lib').PDFDocument, pages: number[], { turn, twoUp, fold }: Sheets) {
+  const { PDFDocument, degrees } = await import('pdf-lib')
+  const out = await PDFDocument.create()
+  const from = pages.map(n => src.getPage(n - 1))
+  // A page with nothing drawn on it can't be embedded. It stays as a blank, so the count holds.
+  const inked = from.filter(p => p.node.Contents())
+  const boxes = inked.map(p => { const b = shown(p); return { left: b.x, bottom: b.y, right: b.x + b.width, top: b.y + b.height } })
+  const drawn = new Map((await out.embedPages(inked, boxes)).map((e, i) => [inked[i], e]))
+  for (const p of from) {
+    const { width: w, height: h } = shown(p)
+    // The page may already ask viewers for a turn of its own, and `turn` is judged from what they show.
+    const by = (((p.getRotation().angle + turn) % 360) + 360) % 360
+    const [W, H] = by % 180 ? [h, w] : [w, h]
+    // Turning is about the bottom left corner, so the page is then slid back into view.
+    const [x, y] = by === 90 ? [0, H] : by === 180 ? [W, H] : by === 270 ? [W, 0] : [0, 0]
+    const art = drawn.get(p)
+    for (const [start, end] of twoUp ? [[0, fold + OVERLAP], [fold - OVERLAP, 1]] : [[0, 1]]) {
+      const page = out.addPage([W * (end - start), H])
+      if (art) page.drawPage(art, { x: x - start * W, y, rotate: degrees(-by) })
+    }
+  }
+  return out.save({ useObjectStreams: true })
+}
+
+/** The part of a page a viewer shows: its crop box, kept inside the paper. */
+function shown(p: import('pdf-lib').PDFPage) {
+  const m = p.getMediaBox(), c = p.getCropBox()
+  const x = Math.max(m.x, c.x), y = Math.max(m.y, c.y)
+  const width = Math.min(m.x + m.width, c.x + c.width) - x, height = Math.min(m.y + m.height, c.y + c.height) - y
+  return width > 0 && height > 0 ? { x, y, width, height } : m
 }
 
 async function copyPages(src: import('pdf-lib').PDFDocument, pages: number[]) {
