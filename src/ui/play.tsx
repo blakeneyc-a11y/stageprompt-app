@@ -1,0 +1,182 @@
+import { useMemo, useState, type CSSProperties } from 'react'
+import { asStaged, countWords, myLines, pickCues, sceneStats, speeches, status } from '../core/practice'
+import { isLine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
+import { Who } from './add'
+import { gel, PLAIN } from './gels'
+import { go, playPath, plural, usePlay, type Loaded } from './hooks'
+import { Bar, Btn, Icon, IconBtn, Note, Sheet } from './kit'
+import { overall } from './library'
+import { StartDrill } from './scene'
+import { Cast, useCasting } from './voices'
+import { ItemText } from './words'
+
+const TABS = [['sections', 'Sections'], ['speeches', 'Speeches'], ['cast', 'Voices'], ['script', 'Script']] as const
+
+export function PlayPage({ id, tab }: { id: string; tab: string }) {
+  const { data, update } = usePlay(id)
+  const casting = useCasting(data?.play, update)
+  const [swap, setSwap] = useState(false)
+  if (data === undefined) return <div className="page"><p className="muted">Opening…</p></div>
+  if (!data) return <Gone />
+  const { play, progress } = data
+  const me = play.characters.find(c => c.id === play.me)
+  if (!me) return (
+    <div className="page narrow"><header className="top"><IconBtn icon="back" label="Back" onClick={() => go('')} /><h1>Who are you playing?</h1></header>
+      <Who play={play} warnings={[]} onPick={c => void update(p => ({ ...p, me: c }))} /></div>
+  )
+  const t = overall(play, progress)
+  const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
+  return (
+    <div className="page" style={{ '--gel': gel(me.colour) } as CSSProperties}>
+      <div className="banner">
+        <header className="top"><IconBtn icon="back" label="All plays" onClick={() => go('')} /><IconBtn icon="gear" label="Settings" onClick={() => go('settings')} /></header>
+        <h1>{play.title}</h1>
+        <div className="foot">
+          <button type="button" className="part" onClick={() => setSwap(true)}>You’re playing <b>{me.name}</b></button>
+          <div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
+        </div>
+      </div>
+      <nav className="tabs" aria-label="Play">
+        {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name}{k === 'script' && flags > 0 && <span className="count" aria-label={`${flags} to check`}>{flags}</span>}</a>)}
+      </nav>
+      {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
+      {tab === 'speeches' ? <Speeches {...data} /> : tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script {...data} update={update} /> : <Sections {...data} />}
+      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={c => { void update(p => ({ ...p, me: c })); setSwap(false) }} /></Sheet>}
+    </div>
+  )
+}
+export const Gone = () => <div className="page narrow"><h1>That play isn’t on this device</h1><p>If it’s on another one, save it there from the ⋯ menu and add the file here.</p><Btn kind="main" onClick={() => go('')}>Back to your plays</Btn></div>
+
+function Sections({ play, progress }: Loaded) {
+  const staged = useMemo(() => asStaged(play), [play])
+  const [all, setAll] = useState(false)
+  const rows = staged.scenes.map(scene => ({ scene, t: sceneStats(scene, play.me, progress) }))
+  const mine = rows.filter(r => r.t.lines), hidden = rows.length - mine.length
+  const weak = useMemo(() => {
+    const lines = staged.scenes.flatMap(s => myLines(s, play.me).map(line => ({ scene: s, line }))).filter(x => progress.get(x.line.id)?.attempts.length)
+    const due = lines.filter(x => status(progress.get(x.line.id)) !== 'solid' || progress.get(x.line.id)!.due <= Date.now())
+    const pick = new Set(pickCues(due.map(x => x.line), progress, Date.now(), 12).map(l => l.id))
+    return due.filter(x => pick.has(x.line.id))
+  }, [staged, progress])
+  let act = ''
+  return (
+    <section>
+      {weak.length > 0 && (
+        <div className="due"><div><h2>{plural(weak.length, 'line')} to go over</h2><p>The ones you’ve missed, and some you haven’t said in a while.</p></div>
+          <StartDrill play={staged} lines={weak} title="Lines to go over" kind="main">Run them</StartDrill></div>
+      )}
+      <ol className="sections">
+        {(all ? rows : mine).map(({ scene, t }) => {
+          const head = scene.act && scene.act !== act ? (act = scene.act) : undefined
+          return (
+            <li key={scene.id}>
+              {head && <h2 className="act">{head}</h2>}
+              <a href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`} className={t.lines ? '' : 'off'}>
+                <div><h3>{scene.title}</h3>{scene.summary && <p>{scene.summary}</p>}</div>
+                {t.lines ? <div className="stat"><b>{t.lines}</b><span>{t.lines === 1 ? 'line' : 'lines'}</span><Bar pct={t.pct} label="Learned" /></div> : <span className="muted small">You’re not in it</span>}
+                <Icon name="chevron" size={18} />
+              </a>
+            </li>
+          )
+        })}
+      </ol>
+      {hidden > 0 && <Btn onClick={() => setAll(!all)}>{all ? 'Only show sections I’m in' : `Show ${plural(hidden, 'section')} without you`}</Btn>}
+    </section>
+  )
+}
+
+function Speeches({ play, progress }: Loaded) {
+  const staged = useMemo(() => asStaged(play), [play])
+  const list = speeches(staged).sort((a, b) => b.words - a.words)
+  if (!list.length) return <p>You don’t have any speeches over 40 words. Everything of yours is under Sections.</p>
+  return (
+    <ul className="speeches">
+      {list.map(({ scene, line, words }) => (
+        <li key={line.id}>
+          <blockquote>{spoken(line)}</blockquote>
+          <p className="muted small">{words} words, in “{scene.title}”{line.page ? `, page ${line.page}` : ''}. {status(progress.get(line.id)) === 'solid' ? 'Solid.' : ''}</p>
+          <div className="row">
+            <StartDrill play={staged} lines={[{ scene, line }]} title="Build it up" mode="build" kind="main">Build it up</StartDrill>
+            <StartDrill play={staged} lines={[{ scene, line }]} title="From memory">Try it from memory</StartDrill>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => Play) => Promise<void> }) {
+  const [only, setOnly] = useState<'all' | 'mine' | 'flags'>('all')
+  const [edit, setEdit] = useState<{ scene: Scene; item: Item }>()
+  const [find, setFind] = useState('')
+  const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
+  const words = find.trim().toLowerCase()
+  const text = (i: Item) => (isLine(i) ? i.segs.map(s => s.t).join(' ') : i.text)
+  const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag : isLine(i) && i.who.includes(play.me!))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
+  const name = (id: string) => play.characters.find(c => c.id === id)
+  return (
+    <section className="script">
+      <div className="tools">
+        <input type="search" placeholder="Find in the script" aria-label="Find in the script" value={find} onChange={e => setFind(e.target.value)} />
+        <div className="seg" role="radiogroup" aria-label="Show">
+          <button type="button" role="radio" aria-checked={only === 'all'} onClick={() => setOnly('all')}>Everything</button>
+          <button type="button" role="radio" aria-checked={only === 'mine'} onClick={() => setOnly('mine')}>My lines</button>
+          {flags > 0 && <button type="button" role="radio" aria-checked={only === 'flags'} onClick={() => setOnly('flags')}>To check ({flags})</button>}
+        </div>
+      </div>
+      <p className="muted small">Tap any line to change it, cut it, or fix who says it. Handy when the director’s copy differs from this one.</p>
+      {play.scenes.map(s => {
+        const items = s.items.filter(show)
+        if (!items.length) return null
+        return (
+          <div key={s.id} className="scene">
+            <h2>{s.title}</h2>
+            {items.map(i => {
+              const st = isLine(i) && i.who.includes(play.me!) ? status(progress.get(i.id)) : undefined
+              return (
+                <button type="button" key={i.id} className={`it ${i.kind} ${isLine(i) && i.who.includes(play.me!) ? 'mine' : ''} ${i.cut ? 'cut' : ''} ${i.flag ? 'flagged' : ''}`} style={{ '--gel': isLine(i) ? gel(name(i.who[0])?.colour) : PLAIN } as CSSProperties} onClick={() => setEdit({ scene: s, item: i })}>
+                  {isLine(i) && <b>{i.who.map(w => name(w)?.name).join(' & ')}{st === 'solid' && <Icon name="check" size={14} />}</b>}
+                  <span className="t"><ItemText item={i} /></span>
+                  {i.flag && <small className="flag"><Icon name="flag" size={14} />{i.flag}</small>}
+                </button>
+              )
+            })}
+          </div>
+        )
+      })}
+      {edit && <Editor key={edit.item.id} play={play} {...edit} onClose={() => setEdit(undefined)} update={update} />}
+    </section>
+  )
+}
+
+/** In the editor, directions inside a line are written in [square brackets]. */
+const toText = (l: LineItem) => l.segs.map(s => (s.k === 'dir' ? `[${s.t.replace(/^\s*[([]|[)\]]\s*$/g, '')}]` : s.t)).join(' ')
+export const toSegs = (t: string): LineItem['segs'] => t.split(/(\[[^\]]*\])/).map(x => x.trim()).filter(Boolean).map(x => (/^\[.*\]$/s.test(x) ? { k: 'dir' as const, t: `(${x.slice(1, -1).trim()})` } : { k: 'say' as const, t: x }))
+
+function Editor({ play, scene, item, onClose, update }: { play: Play; scene: Scene; item: Item; onClose: () => void; update: (f: (p: Play) => Play) => Promise<void> }) {
+  const [text, setText] = useState(isLine(item) ? toText(item) : item.text)
+  const [who, setWho] = useState(isLine(item) ? item.who[0] : '')
+  const change = (f: (items: Item[]) => Item[]) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) })).then(onClose)
+  const swap = (next: Partial<Item>) => change(items => items.map(i => (i.id === item.id ? { ...i, ...next, flag: undefined } as Item : i)))
+  const save = () => {
+    const t = text.trim()
+    if (!t) return swap({ cut: true })
+    if (!who) return change(items => items.map(i => (i.id === item.id ? { id: i.id, page: i.page, cut: i.cut, kind: 'dir', text: t } : i)))
+    const same = isLine(item) && t === toText(item)
+    return change(items => items.map(i => (i.id === item.id ? { id: i.id, page: i.page, cut: i.cut, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: same ? item.segs : toSegs(t) } : i)))
+  }
+  return (
+    <Sheet title={isLine(item) ? 'Edit this line' : 'Edit this direction'} onClose={onClose}>
+      {item.flag && <Note><b>Check this:</b> {item.flag}</Note>}
+      {!!item.page && <p className="muted small">Page {item.page} of the file.</p>}
+      <label className="field"><span>Who says it</span><select value={who} onChange={e => setWho(e.target.value)}>{play.characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="">Nobody: it’s a stage direction</option></select></label>
+      <label className="field"><span>{who ? 'The words. Put directions in [square brackets].' : 'The direction'}</span><textarea rows={Math.min(12, 3 + Math.ceil(countWords(text) / 9))} value={text} onChange={e => setText(e.target.value)} /></label>
+      <div className="row">
+        <Btn kind="main" onClick={() => void save()}>Save</Btn>
+        {item.flag && <Btn onClick={() => void swap({})}>It’s right as it is</Btn>}
+        <Btn onClick={() => void swap({ cut: !item.cut })}>{item.cut ? 'Put it back' : 'Cut it'}</Btn>
+        <Btn icon="plus" onClick={() => void change(items => items.flatMap(i => (i.id === item.id ? [i, { id: uid(), kind: 'line' as const, who: [who || play.me!], segs: [{ k: 'say' as const, t: 'New line' }], page: i.page }] : [i])))}>Add a line after</Btn>
+      </div>
+    </Sheet>
+  )
+}

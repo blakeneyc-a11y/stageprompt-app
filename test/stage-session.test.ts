@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest'
+import { DEFAULT_SETTINGS, type LineItem, type Play, type Scene } from '../src/core/types'
+import { buildSteps, createSession, namesIn, opening, type Config, type Deps } from '../src/stage/session'
+
+let n = 0
+const L = (who: string, t: string): LineItem => ({ id: `l${++n}`, kind: 'line', who: [who], segs: [{ k: 'say', t }] })
+const D = (text: string) => ({ id: `d${++n}`, kind: 'dir' as const, text })
+const brief = { gender: 'neutral' as const, age: 'middle' as const, traits: [] }
+function make(items: Scene['items']) {
+  const scene: Scene = { id: 's', title: 'Test', items }
+  const play: Play = { id: 'p', title: 'P', me: 'ned', characters: [{ id: 'ned', name: 'Ned', brief, colour: 0 }, { id: 'ada', name: 'Ada', brief, colour: 1 }], scenes: [scene], narrator: { brief }, createdAt: 0, updatedAt: 0 }
+  return { scene, play }
+}
+/** A stage where the actor's replies come from a script. */
+function rig(items: Scene['items'], replies: string[], cfg: Partial<Config> = {}, opts: { background?: boolean; lag?: number } = {}) {
+  const { scene, play } = make(items)
+  const log: string[] = []
+  const attempts: { id: string; score: number; prompted: boolean }[] = []
+  let cancel: (() => void) | undefined
+  const deps: Deps = {
+    sleep: async () => { await new Promise(r => setTimeout(r, 0)) },
+    player: { play: async () => 'ended', speak: async t => { log.push(t); await new Promise(r => setTimeout(r, 2)); return 'ended' }, stop() {}, pause() {}, resume() {} },
+    listener: {
+      start: o => new Promise(ok => {
+        cancel = () => ok({ said: '', ms: 0, cancelled: true })
+        if (!replies.length) return // actor has walked off
+        const said = replies.shift()!
+        log.push(`<${said}>`)
+        setTimeout(() => {
+          if (said && opts.background !== false) { cancel = undefined; o.onSpoken?.(1000) }
+          setTimeout(() => ok({ said, ms: 1000 }), opts.lag ?? 1)
+        }, 1)
+      }),
+      finish() {}, cancel: () => cancel?.(),
+    },
+  }
+  const s = createSession({ play, scene, mode: 'run', help: 'full', settings: DEFAULT_SETTINGS, onAttempt: (l, a) => attempts.push({ id: l.id, score: a.score, prompted: a.prompted }), ...cfg }, deps)
+  const until = (f: () => boolean) => new Promise<void>((ok, no) => {
+    const t0 = Date.now(), t = setInterval(() => { if (f()) { clearInterval(t); ok() } else if (Date.now() - t0 > 2500) { clearInterval(t); no(new Error(`stuck in ${s.view().phase}: ${log.join(' | ')}`)) } }, 2)
+  })
+  return { s, log, attempts, until }
+}
+const done = (r: ReturnType<typeof rig>) => r.until(() => r.s.view().phase === 'finished')
+
+describe('running a scene', () => {
+  it('plays the others, hears me, and marks every line of mine', async () => {
+    const r = rig([L('ada', 'Where were you?'), L('ned', 'Out by the pier.'), L('ada', 'Again?'), L('ned', 'The boats came in early.')], ['Out by the pier', 'The boats came in late'])
+    r.s.start(); await done(r)
+    expect(r.log).toEqual(['Where were you?', '<Out by the pier>', 'Again?', '<The boats came in late>'])
+    expect(r.attempts.map(a => a.score === 100)).toEqual([true, false])
+    expect(r.s.view().results).toHaveLength(2)
+  })
+  it('comes back and gives the line when I call for it, even if the scene had moved on', async () => {
+    const r = rig([L('ned', 'I never sold the horse.'), L('ada', 'You did, and cheaply too.')], ['line', 'I never sold the horse'], {}, { lag: 1 })
+    r.s.start(); await done(r)
+    expect(r.log.filter(x => x.startsWith('<'))).toEqual(['<line>', '<I never sold the horse>'])
+    expect(r.attempts).toEqual([{ id: expect.any(String), score: 100, prompted: true }])
+    expect(r.log.at(-1)).toBe('You did, and cheaply too.')
+  })
+  it('keeps the half I had when I dry in the middle', async () => {
+    const r = rig([L('ned', 'I walked the whole way home with the lamp unlit.')], ['I walked the whole way home line', 'with the lamp unlit'])
+    r.s.start(); await done(r)
+    expect(r.attempts).toHaveLength(1)
+    expect(r.attempts[0].score).toBeGreaterThanOrEqual(97)
+    expect(r.attempts[0].prompted).toBe(true)
+  })
+  it('hears two speeches of mine split by a beat as one breath, and marks them apart', async () => {
+    const a = L('ned', 'I have thought about it.'), b = L('ned', 'The answer is still no.')
+    const r = rig([L('ada', 'Well?'), a, D('Beat.'), b, L('ada', 'Fine.')], ['I have thought about it the answer is still no'])
+    r.s.start(); await done(r)
+    expect(r.attempts).toEqual([{ id: a.id, score: 100, prompted: false }, { id: b.id, score: 100, prompted: false }])
+    expect(r.log.at(-1)).toBe('Fine.')
+  })
+  it('shows how the line starts after a silence, then stops after a second one', async () => {
+    const r = rig([L('ned', 'Hand me the rope and stand well back.'), L('ada', 'Here.')], ['', ''], {}, { background: false })
+    r.s.start(); await r.until(() => r.s.view().phase === 'paused')
+    expect(r.s.view().reveal).toBe(1)
+    expect(r.attempts).toHaveLength(0)
+  })
+  it('waits for me to fix a slip when asked to', async () => {
+    const r = rig([L('ned', 'The key is under the blue pot.'), L('ada', 'Thanks.')], ['the money is in the red box', 'The key is under the blue pot'], { stopOnSlip: true })
+    r.s.start(); await r.until(() => r.s.view().phase === 'feedback')
+    expect(r.log).not.toContain('Thanks.')
+    r.s.again(); await done(r)
+    expect(r.attempts.map(a => a.score)).toEqual([expect.any(Number), 100])
+  })
+  it('can be paused, moved and stopped at any point', async () => {
+    const r = rig([L('ada', 'One.'), L('ada', 'Two.'), L('ned', 'Three.')], [])
+    r.s.start(); r.s.pause()
+    expect(r.s.view().phase).toBe('paused')
+    r.s.resume(); r.s.next(); r.s.next()
+    await r.until(() => r.s.view().phase === 'yours')
+    r.s.back(); await r.until(() => r.s.view().phase === 'yours')
+    r.s.stop()
+  })
+  it('goes on with device voices when a clip cannot be made', async () => {
+    const { scene, play } = make([L('ada', 'Hello there.')])
+    play.characters[1].voice = { provider: 'elevenlabs', voiceId: 'v', name: 'V' }
+    const said: string[] = []
+    const s = createSession({ play, scene, mode: 'listen', help: 'full', settings: DEFAULT_SETTINGS }, {
+      player: { play: async () => 'ended', speak: async t => { said.push(t); return 'ended' }, stop() {}, pause() {}, resume() {} },
+      audio: { ensure: async () => { throw Object.assign(new Error('You’re out of credits.'), { kind: 'out-of-credits' }) }, prefetch: async () => {} },
+    })
+    s.start()
+    await new Promise(r => setTimeout(r, 30))
+    expect(said).toEqual(['Hello there.'])
+    expect(s.view().notice).toContain('out of credits')
+  })
+})
+
+describe('drills', () => {
+  it('gives the cue, marks me, and brings missed lines back round', async () => {
+    const a = L('ned', 'Not on a Sunday, no.'), b = L('ned', 'He drowned in March.')
+    const items = [L('ada', 'Would you sell it?'), a, L('ada', 'And your brother, what of him?'), b]
+    const { scene } = make(items)
+    const r = rig(items, ['maybe on Tuesday then', 'He drowned in March', 'Not on a Sunday no'], { mode: 'cues', help: 'hidden', lines: [{ scene, line: a }, { scene, line: b }] })
+    r.s.start(); await r.until(() => r.s.view().phase === 'feedback' && r.s.view().last!.grade.score < 90)
+    r.s.next(); await done(r)
+    expect(r.attempts.map(x => x.score >= 95)).toEqual([false, true, true])
+    expect(r.log.filter(x => x === 'Would you sell it?')).toHaveLength(2)
+  })
+  it('builds a speech up phrase by phrase and only counts the last go', async () => {
+    const line = L('ned', 'When the tide turned we were still out past the point, and nobody had thought to bring a light. We rowed by the sound of the bell.')
+    const steps = buildSteps(line.segs[0].t)
+    expect(steps.at(-1)).toMatchObject({ fade: 1, whole: true, text: line.segs[0].t })
+    const { scene } = make([line])
+    const r = rig([line], steps.map(s => s.text), { mode: 'build', lines: [{ scene, line }] })
+    r.s.start(); await done(r)
+    expect(r.attempts).toEqual([{ id: line.id, score: 100, prompted: false }])
+  })
+})
+
+it('finds names worth spelling out, and leaves sentence openings alone', () => {
+  const { play } = make([])
+  expect(namesIn('He went to Lake Superior with Ada. Then home.', play)).toEqual(['Lake Superior', 'Ada'])
+})
+it('prompts with a few words, never the lot', () => {
+  expect(opening('What?')).toBe('What?')
+  expect(opening('I never sold the horse.').split(' ').length).toBeLessThan(5)
+})

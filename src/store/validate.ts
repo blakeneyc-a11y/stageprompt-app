@@ -1,0 +1,147 @@
+/** Checks a play file from outside. Nothing gets through that is not listed here. */
+import type { Attempt, CastVoice, Character, Item, LineProgress, Play, Scene, Seg, VoiceBrief } from '../core/types'
+
+export type PlayFile = { format: 'offbook-play'; version: 1; play: Play; progress: LineProgress[] }
+
+export class PlayFileError extends Error { name = 'PlayFileError' }
+const bad = (why: string): never => { throw new PlayFileError(why) }
+const damaged = (where: string) => bad(`This play file is damaged: ${where}.`)
+
+const LIMIT = { characters: 500, scenes: 1000, items: 50_000, segs: 500, attempts: 200 }
+type Obj = Record<string, unknown>
+
+const obj = (v: unknown, where: string): Obj => v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : damaged(`${where} is missing or in the wrong form`)
+const list = (v: unknown, max: number, where: string): unknown[] => {
+  if (!Array.isArray(v)) return damaged(`${where} should be a list`)
+  return v.length > max ? bad(`This play file is too big: it has more than ${max.toLocaleString('en')} ${where}.`) : v
+}
+const text = (v: unknown, max: number, where: string): string =>
+  typeof v !== 'string' ? damaged(`${where} should be text`) : v.length > max ? damaged(`${where} is far too long`) : v
+const id = (v: unknown, where: string): string => text(v, 200, where).length ? v as string : damaged(`${where} is empty`)
+const num = (v: unknown, lo: number, hi: number, where: string): number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? v : damaged(`${where} is not a sensible number`)
+const oneOf = <T extends string>(v: unknown, ok: readonly T[], where: string): T => ok.includes(v as T) ? v as T : damaged(`${where} is not something this app knows`)
+/** Adds a key only when the file has it. */
+const maybe = <K extends string, T>(o: Obj, k: K, f: (v: unknown) => T): { [P in K]?: T } => o[k] === undefined || o[k] === null ? {} : { [k]: f(o[k]) } as { [P in K]?: T }
+const unique = (ids: string[], what: string) => { if (new Set(ids).size !== ids.length) damaged(`two ${what} share the same id`) }
+const FAR = 8.64e15
+
+function brief(v: unknown, where: string): VoiceBrief {
+  const b = obj(v, where)
+  return {
+    gender: oneOf(b.gender, ['female', 'male', 'neutral'], `the gender in ${where}`),
+    age: oneOf(b.age, ['child', 'young', 'middle', 'old'], `the age in ${where}`),
+    traits: list(b.traits, 30, `traits in ${where}`).map(t => text(t, 200, `a trait in ${where}`)),
+    ...maybe(b, 'accent', x => text(x, 200, `the accent in ${where}`)),
+    ...maybe(b, 'evidence', x => text(x, 5000, `the evidence in ${where}`)),
+  }
+}
+
+function voice(v: unknown, where: string): CastVoice {
+  const c = obj(v, where)
+  const url = typeof c.previewUrl === 'string' && c.previewUrl.length < 2000 && /^https:\/\//i.test(c.previewUrl) ? { previewUrl: c.previewUrl } : {}
+  return {
+    provider: oneOf(c.provider, ['elevenlabs'], `the voice provider in ${where}`),
+    voiceId: id(c.voiceId, `the voice id in ${where}`),
+    name: text(c.name, 300, `the voice name in ${where}`),
+    ...maybe(c, 'ownerId', x => text(x, 300, `the voice owner in ${where}`)),
+    ...url,
+    ...maybe(c, 'labels', x => Object.fromEntries(Object.entries(obj(x, `the voice labels in ${where}`)).slice(0, 50).filter(([k, t]) => k !== '__proto__' && k.length <= 100 && typeof t === 'string' && t.length <= 500)) as Record<string, string>),
+    ...maybe(c, 'reason', x => text(x, 2000, `the voice reason in ${where}`)),
+    ...maybe(c, 'chosen', x => x === true),
+  }
+}
+
+function character(v: unknown, i: number): Character {
+  const where = `character ${i + 1}`, c = obj(v, where)
+  return {
+    id: id(c.id, `the id of ${where}`),
+    name: text(c.name, 300, `the name of ${where}`),
+    ...maybe(c, 'aliases', x => list(x, 100, `aliases for ${where}`).map(a => text(a, 300, `an alias of ${where}`))),
+    ...maybe(c, 'description', x => text(x, 10_000, `the description of ${where}`)),
+    brief: brief(c.brief, where),
+    ...maybe(c, 'voice', x => voice(x, where)),
+    colour: Math.floor(num(c.colour, 0, 10_000, `the colour of ${where}`)),
+  }
+}
+
+function item(v: unknown, where: string, cast: Set<string>): Item {
+  const o = obj(v, where)
+  const rest = { ...maybe(o, 'page', x => num(x, 0, 100_000, `the page number of ${where}`)), ...maybe(o, 'flag', x => text(x, 2000, `the note on ${where}`)), ...(o.cut === true && { cut: true }) }
+  if (oneOf(o.kind, ['line', 'dir'], `the kind of ${where}`) === 'dir') return { id: id(o.id, `the id of ${where}`), kind: 'dir', text: text(o.text, 20_000, where), ...rest }
+  const who = list(o.who, LIMIT.characters, `speakers in ${where}`).map(w => id(w, `a speaker of ${where}`))
+  if (!who.length) damaged(`${where} has no speaker`)
+  if (who.some(w => !cast.has(w))) damaged(`${where} is spoken by someone who is not in the cast`)
+  return {
+    id: id(o.id, `the id of ${where}`), kind: 'line', who: [...new Set(who)],
+    segs: list(o.segs, LIMIT.segs, `parts in ${where}`).map((s): Seg => {
+      const g = obj(s, `part of ${where}`)
+      return { k: oneOf(g.k, ['say', 'dir'], `a part of ${where}`), t: text(g.t, 50_000, `a part of ${where}`) }
+    }),
+    ...rest,
+  }
+}
+
+export function cleanPlay(v: unknown): Play {
+  const p = obj(v, 'the play')
+  const characters = list(p.characters, LIMIT.characters, 'characters').map(character)
+  unique(characters.map(c => c.id), 'characters')
+  const cast = new Set(characters.map(c => c.id))
+  let total = 0
+  const scenes = list(p.scenes, LIMIT.scenes, 'scenes').map((v, i): Scene => {
+    const where = `scene ${i + 1}`, s = obj(v, where)
+    const items = list(s.items, LIMIT.items, 'lines')
+    if ((total += items.length) > LIMIT.items) bad(`This play file is too big: it has more than ${LIMIT.items.toLocaleString('en')} lines.`)
+    return {
+      id: id(s.id, `the id of ${where}`),
+      ...maybe(s, 'act', x => text(x, 300, `the act of ${where}`)),
+      title: text(s.title, 500, `the title of ${where}`),
+      ...maybe(s, 'summary', x => text(x, 5000, `the summary of ${where}`)),
+      ...maybe(s, 'proposed', x => x === true),
+      items: items.map((it, k) => item(it, `line ${k + 1} of ${where}`, cast)),
+    }
+  })
+  unique(scenes.map(s => s.id), 'scenes')
+  unique(scenes.flatMap(s => s.items.map(i => i.id)), 'lines')
+  const narrator = obj(p.narrator, 'the narrator')
+  return {
+    id: id(p.id, 'the id of the play'),
+    title: text(p.title, 500, 'the title'),
+    ...maybe(p, 'author', x => text(x, 500, 'the author')),
+    characters, scenes,
+    narrator: { brief: brief(narrator.brief, 'the narrator'), ...maybe(narrator, 'voice', x => voice(x, 'the narrator')) },
+    ...(typeof p.me === 'string' && cast.has(p.me) && { me: p.me }),
+    ...maybe(p, 'source', x => {
+      const s = obj(x, 'the source')
+      return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }
+    }),
+    createdAt: num(p.createdAt, 0, FAR, 'the date it was made'),
+    updatedAt: num(p.updatedAt, 0, FAR, 'the date it was changed'),
+  }
+}
+
+/** Progress is less precious than the play, so an attempt that makes no sense is left out rather than refused. */
+export function cleanProgress(v: unknown, play: Play): LineProgress[] {
+  const known = new Set(play.scenes.flatMap(s => s.items.map(i => i.id)))
+  const seen = new Set<string>()
+  const fine = (n: unknown, hi: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= hi
+  return list(v ?? [], LIMIT.items, 'progress records').flatMap((x): LineProgress[] => {
+    const p = (x && typeof x === 'object' ? x : {}) as Obj
+    if (typeof p.lineId !== 'string' || !known.has(p.lineId) || seen.has(p.lineId) || !Array.isArray(p.attempts)) return []
+    seen.add(p.lineId)
+    const attempts = p.attempts.slice(-LIMIT.attempts).flatMap((y): Attempt[] => {
+      const a = (y && typeof y === 'object' ? y : {}) as Attempt
+      if (!fine(a.at, FAR) || !fine(a.score, 100) || !['listen', 'run', 'cues', 'build', 'offbook'].includes(a.mode) || !['full', 'initials', 'hidden'].includes(a.help)) return []
+      return [{ at: a.at, mode: a.mode, score: a.score, said: typeof a.said === 'string' ? a.said.slice(0, 20_000) : '', help: a.help, prompted: a.prompted === true }]
+    })
+    return [{ lineId: p.lineId, attempts, box: fine(p.box, 5) ? Math.floor(p.box) : 0, due: fine(p.due, FAR) ? p.due : 0 }]
+  })
+}
+
+export function cleanFile(v: unknown): PlayFile {
+  const f = (v && typeof v === 'object' ? v : {}) as Obj
+  if (f.format !== 'offbook-play') bad('This is not an OffBook play file. Choose a file you exported from this app, ending in .play.json or .play.zip.')
+  if (f.version !== 1) bad('This play file was made by a newer version of the app. Reload the app to update it, then try again.')
+  const play = cleanPlay(f.play)
+  return { format: 'offbook-play', version: 1, play, progress: cleanProgress(f.progress, play) }
+}

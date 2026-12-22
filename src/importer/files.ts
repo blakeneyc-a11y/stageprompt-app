@@ -1,0 +1,420 @@
+import { ScriptError } from './errors'
+
+export type SourceKind = 'pdf' | 'docx' | 'text'
+/** What people hand over: a file they picked, bytes, or pasted text. */
+export type ScriptInput = File | { name: string; bytes: Uint8Array } | { name?: string; text: string }
+
+/** One printed line (PDF, plain text) or one paragraph (Word). */
+export type TextLine = {
+  text: string
+  /** 1-based. Text without real pages is cut into even stretches so it can still be read in parts. */
+  page: number
+  /** Left edge: points in a PDF, about 6 per leading space in plain text. */
+  x: number
+  /** Right edge, where it is known. */
+  right?: number
+  /** Extra white space above this line. */
+  gap: boolean
+  italic?: boolean
+  bold?: boolean
+  /** Word paragraph style ("Dialogue") or alignment. */
+  style?: string
+  /** Opening words set in a different face from the rest, as when **Jack** starts his line in bold. */
+  lead?: string
+  centred?: boolean
+}
+
+export type Source = {
+  kind: SourceKind
+  name: string
+  bytes: Uint8Array
+  pages: number
+  /** False when `page` numbers are only our own stretches of a text. */
+  paged: boolean
+  lines: TextLine[]
+  /** Pages are pictures. Any text comes from OCR and will have mistakes. */
+  scanned: boolean
+  /** Enough text to read without looking at the page images. */
+  hasText: boolean
+  /** The PDF opens but forbids copying, so its pages can't be split out. */
+  locked: boolean
+}
+
+export const MAX_BYTES = 32 * 1024 * 1024
+const LINES_PER_STRETCH = 55
+
+const ascii = (b: Uint8Array, n: number) => String.fromCharCode(...b.subarray(0, n))
+const starts = (b: Uint8Array, ...sig: number[]) => sig.every((v, i) => b[i] === v)
+
+export function detectKind(bytes: Uint8Array, name = ''): SourceKind {
+  if (!bytes.length) throw new ScriptError('empty', 'That file is empty.')
+  // Some PDFs carry a few stray bytes before the header.
+  if (ascii(bytes, Math.min(1024, bytes.length)).includes('%PDF-')) return 'pdf'
+  if (starts(bytes, 0x50, 0x4b, 3, 4)) {
+    // Zip entry names are stored uncompressed, so this needs no unzip.
+    if (includesAscii(bytes, 'word/document')) return 'docx'
+    if (/\.pages$/i.test(name) || includesAscii(bytes, 'Index/Document.iwa'))
+      throw new ScriptError('unsupported', 'That’s a Pages document. In Pages, choose File > Export To > Word or PDF, then add that file.')
+    throw new ScriptError('unsupported', 'That file isn’t a script this app can open. Try a PDF, a Word file or plain text.')
+  }
+  if (starts(bytes, 0xd0, 0xcf, 0x11, 0xe0))
+    throw new ScriptError('unsupported', 'That’s an older Word file. Open it, save it as .docx or PDF, then add that file.')
+  if (ascii(bytes, 5) === '{\\rtf')
+    throw new ScriptError('unsupported', 'That’s an RTF file. Open it, save it as .docx or PDF, then add that file.')
+  if (starts(bytes, 0xff, 0xd8, 0xff) || starts(bytes, 0x89, 0x50, 0x4e, 0x47) || ascii(bytes, 12).slice(4, 8) === 'ftyp')
+    throw new ScriptError('unsupported', 'That’s a picture. Put the pages together in one PDF, then add that file.')
+  if (ascii(bytes, 400).includes('<FinalDraft'))
+    throw new ScriptError('unsupported', 'That’s a Final Draft file. In Final Draft, export it as a PDF, then add that file.')
+  const utf16 = starts(bytes, 0xff, 0xfe) || starts(bytes, 0xfe, 0xff)
+  if (!utf16 && bytes.subarray(0, 4000).includes(0))
+    throw new ScriptError('unsupported', 'That file isn’t a script this app can open. Try a PDF, a Word file or plain text.')
+  return 'text'
+}
+
+function includesAscii(b: Uint8Array, s: string) {
+  const first = s.charCodeAt(0)
+  outer: for (let i = b.indexOf(first); i >= 0; i = b.indexOf(first, i + 1)) {
+    for (let j = 1; j < s.length; j++) if (b[i + j] !== s.charCodeAt(j)) continue outer
+    return true
+  }
+  return false
+}
+
+export async function openSource(input: ScriptInput): Promise<Source> {
+  if ('text' in input && typeof input.text === 'string')
+    return textSource(input.name ?? 'Pasted script', new TextEncoder().encode(input.text), input.text)
+  const file = input as File | { name: string; bytes: Uint8Array }
+  const size = 'bytes' in file ? (file as { bytes: Uint8Array }).bytes.length : (file as File).size
+  if (size > MAX_BYTES)
+    throw new ScriptError('too_big', `That file is ${Math.round(size / 1048576)} MB. The limit is 32 MB, so save a smaller copy or split it in two.`)
+  const bytes = 'arrayBuffer' in file ? new Uint8Array(await file.arrayBuffer()) : file.bytes
+  const kind = detectKind(bytes, file.name)
+  if (kind === 'text') return textSource(file.name, bytes, decode(bytes))
+  if (kind === 'docx') return docxSource(file.name, bytes)
+  return pdfSource(file.name, bytes)
+}
+
+function decode(bytes: Uint8Array) {
+  if (starts(bytes, 0xff, 0xfe)) return new TextDecoder('utf-16le').decode(bytes)
+  if (starts(bytes, 0xfe, 0xff)) return new TextDecoder('utf-16be').decode(bytes)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
+// ---------- plain text ----------
+
+export function textLines(text: string): TextLine[] {
+  const out: TextLine[] = []
+  let gap = true, page = 1, onPage = 0
+  const paged = text.includes('\f')
+  for (const raw of text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')) {
+    let line = raw
+    while (line.startsWith('\f')) { line = line.slice(1); page++; onPage = 0; gap = true }
+    if (!line.trim()) { gap = true; continue }
+    if (!paged && onPage >= LINES_PER_STRETCH && gap) { page++; onPage = 0 }
+    const lead = /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length
+    const t = line.trim().replace(/ {3,}/g, '\t').replace(/^([\p{Lu}\d][\p{Lu}\d.'’ -]*[\p{Lu}\d.]) {2,}(?=\S)/u, '$1\t')
+    const marked = unmark(t)
+    if (!marked.text) { gap = true; continue }
+    out.push({ ...marked, page, x: lead * 6, right: lead * 6 + marked.text.length * 6, gap })
+    gap = false
+    onPage++
+  }
+  return out
+}
+
+/** Reads the marks of Markdown and Fountain, then takes them out. */
+function unmark(raw: string): Pick<TextLine, 'text' | 'italic' | 'bold' | 'lead' | 'style' | 'centred'> {
+  if (/^(?:[-*_=]\s*){3,}$/.test(raw)) return { text: '' }
+  if (/^@\p{L}/u.test(raw)) return { text: raw.slice(1).trim(), style: 'Character' }
+  if (/^>.*<$/.test(raw)) return { ...unmark(raw.slice(1, -1).trim()), centred: true }
+  let t = raw.replace(/^>\s+/, '').replace(/^~\s*(?=\p{L})/u, '')
+  const heading = /^#{1,6}\s+/.test(t)
+  if (heading) t = t.replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, '')
+  const strip = (s: string) => s.replace(/(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\1/g, (all, m: string, inner: string) => (m[0] === '_' && /\w_\w/.test(all) && m.length === 1 && inner.length < 2 ? all : inner))
+  const wrapped = (m: string) => t.startsWith(m) && t.endsWith(m) && t.length > m.length * 2 && !t.slice(m.length, -m.length).includes(m)
+  const bold = heading || wrapped('**') || wrapped('__')
+  const italic = !bold && (wrapped('*') || wrapped('_'))
+  const lead = bold ? undefined : /^(\*{1,3}|__?)(?=\S)([^*_]{1,40}?)\1/.exec(t)?.[2]
+  return { text: strip(t).trim(), ...(bold && { bold }), ...(italic && { italic }), ...(lead && !italic && { lead: lead.trim() }) }
+}
+
+function textSource(name: string, bytes: Uint8Array, text: string): Source {
+  const lines = textLines(text)
+  if (!lines.length) throw new ScriptError('empty', 'There’s no text in that script.')
+  return {
+    kind: 'text', name, bytes, lines, pages: lines.at(-1)!.page, paged: text.includes('\f'),
+    scanned: false, hasText: true, locked: false,
+  }
+}
+
+// ---------- Word ----------
+
+type Node = {
+  type: string; children?: Node[]; value?: string; isBold?: boolean; isItalic?: boolean; isAllCaps?: boolean; isSmallCaps?: boolean
+  styleName?: string | null; alignment?: string | null; indent?: { start?: string | null; firstLine?: string | null } | null
+}
+
+async function docxSource(name: string, bytes: Uint8Array): Promise<Source> {
+  const mod = await import('mammoth')
+  const mammoth = (mod as unknown as { default?: typeof mod }).default ?? mod
+  const copy = bytes.slice().buffer
+  // Browser builds of mammoth take arrayBuffer, the Node build takes buffer. Passing both suits either.
+  const NodeBuffer = (globalThis as { Buffer?: { from(b: ArrayBuffer): unknown } }).Buffer
+  const input = { arrayBuffer: copy, ...(NodeBuffer && { buffer: NodeBuffer.from(copy) }) }
+  let lines: TextLine[] = []
+  try {
+    // Walk the parsed document itself: the HTML mammoth writes has already lost indents and alignment.
+    await mammoth.convertToHtml(input, { transformDocument: (doc: Node) => { lines = docxLines(doc); return doc } })
+  } catch (cause) {
+    throw new ScriptError('broken', 'That Word file wouldn’t open. Try saving it again, or save it as a PDF.', { cause })
+  }
+  if (!lines.length) throw new ScriptError('empty', 'There’s no text in that Word file. If its pages are pictures, save it as a PDF.')
+  return { kind: 'docx', name, bytes, lines, pages: lines.at(-1)!.page, paged: false, scanned: false, hasText: true, locked: false }
+}
+
+function docxLines(doc: Node): TextLine[] {
+  const out: TextLine[] = []
+  let gap = true, page = 1, weight = 0
+  type Run = { t: string; i: boolean; b: boolean }
+  const runs = (n: Node, i = false, b = false): Run[] => {
+    if (n.type === 'text') return [{ t: n.value ?? '', i, b }]
+    if (n.type === 'tab') return [{ t: '\t', i, b }]
+    if (n.type === 'break') return [{ t: '\n', i, b }]
+    if (n.type === 'run') {
+      const caps = n.isAllCaps || n.isSmallCaps
+      const inner = (n.children ?? []).flatMap(c => runs(c, !!n.isItalic, !!n.isBold))
+      return caps ? inner.map(r => ({ ...r, t: r.t.toUpperCase() })) : inner
+    }
+    return (n.children ?? []).flatMap(c => runs(c, i, b))
+  }
+  const push = (rs: Run[], n: Node) => {
+    const rows: Run[][] = [[]]
+    for (const r of rs) r.t.split('\n').forEach((t, k) => { if (k) rows.push([]); rows.at(-1)!.push({ ...r, t }) })
+    for (const row of rows) {
+      const text = row.map(r => r.t).join('').replace(/\s*\t\s*/g, '\t').replace(/[ \u00a0]+/g, ' ').trim()
+      if (!text) { gap = true; continue }
+      if (weight > 3000 && gap) { page++; weight = 0 }
+      const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
+      out.push({
+        text, page, gap,
+        x: (Number(n.indent?.start ?? 0) + Number(n.indent?.firstLine ?? 0)) / 20 || 0,
+        italic: solid.length > 0 && solid.every(r => r.i),
+        bold: solid.length > 0 && solid.every(r => r.b),
+        lead: leadOf(solid.map(r => ({ t: r.t, face: `${r.i}${r.b}` }))),
+        centred: n.alignment === 'center' || undefined,
+        style: n.styleName ?? undefined,
+      })
+      gap = false
+      weight += text.length + 40
+    }
+  }
+  const walk = (n: Node) => {
+    if (n.type === 'paragraph') return push(runs(n), n)
+    if (n.type === 'tableRow') {
+      // Scripts typed in a two-column table: name in one cell, speech in the next.
+      const cells = (n.children ?? []).map(c => {
+        const ps = (c.children ?? []).map(p => runs(p))
+        return ps.flatMap((p, i) => (i ? [{ t: ' ', i: false, b: false }, ...p] : p))
+      })
+      return push(cells.flatMap((c, i) => (i ? [{ t: '\t', i: false, b: false }, ...c] : c)), n)
+    }
+    ;(n.children ?? []).forEach(walk)
+  }
+  walk(doc)
+  return out
+}
+
+// ---------- PDF ----------
+
+type Pdfjs = typeof import('pdfjs-dist/legacy/build/pdf.mjs')
+let pdfjs: Promise<Pdfjs> | undefined
+
+/** The legacy build, because the modern one needs a newer Safari than many phones have. */
+function loadPdfjs(): Promise<Pdfjs> {
+  return (pdfjs ??= (async () => {
+    const lib = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    // In Node (tests) pdf.js finds its own worker file.
+    if (typeof Worker !== 'undefined')
+      lib.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default
+    return lib
+  })().catch(e => { pdfjs = undefined; throw e }))
+}
+
+async function openPdf(bytes: Uint8Array) {
+  const lib = await loadPdfjs()
+  try {
+    // pdf.js takes ownership of the buffer it is given, so hand it a copy.
+    return await lib.getDocument({ data: bytes.slice(), verbosity: 0 }).promise
+  } catch (cause) {
+    if ((cause as Error)?.name === 'PasswordException')
+      throw new ScriptError('password', 'That PDF has a password. Open it, save or print a copy without the password, then add that copy.', { cause })
+    throw new ScriptError('broken', 'That PDF wouldn’t open. It may be damaged, so try downloading or saving it again.', { cause })
+  }
+}
+
+export async function pageCount(bytes: Uint8Array): Promise<number> {
+  const doc = await openPdf(bytes)
+  try { return doc.numPages } finally { await doc.loadingTask.destroy() }
+}
+
+async function pdfSource(name: string, bytes: Uint8Array): Promise<Source> {
+  const doc = await openPdf(bytes)
+  try {
+    const pages = doc.numPages
+    if (!pages) throw new ScriptError('empty', 'That PDF has no pages.')
+    const shape = await pdfShape(bytes, pages)
+    const lines: TextLine[] = []
+    for (let n = 1; n <= pages; n++) {
+      const page = await doc.getPage(n)
+      const content = await page.getTextContent()
+      const items = content.items.filter((i): i is Extract<typeof i, { str: string }> => 'str' in i && !!i.str.trim())
+      // Font names (for italics) only load with the drawing instructions; in a scan they say nothing useful.
+      const fonts = new Map<string, string>()
+      if (!shape.scanned && items.length) {
+        try {
+          await page.getOperatorList()
+          for (const id of new Set(items.map(i => i.fontName)))
+            if (page.commonObjs.has(id)) fonts.set(id, String((page.commonObjs.get(id) as { name?: string })?.name ?? ''))
+        } catch { /* italics are only a hint */ }
+      }
+      lines.push(...pageLines(items.map(i => ({
+        t: i.str, x: i.transform[4], y: i.transform[5], w: i.width,
+        // OCR layers stretch glyphs sideways, so trust the height.
+        h: i.height || Math.abs(i.transform[3]) || 10, font: fonts.get(i.fontName) ?? '',
+      })), n))
+      page.cleanup()
+    }
+    const words = lines.reduce((n, l) => n + l.text.split(/\s+/).length, 0)
+    return { kind: 'pdf', name, bytes, pages, paged: true, lines, scanned: shape.scanned, locked: shape.locked, hasText: words / pages > (shape.scanned ? 25 : 3) }
+  } finally {
+    await doc.loadingTask.destroy()
+  }
+}
+
+/** Are the pages pictures, and can they be copied out? */
+async function pdfShape(bytes: Uint8Array, pages: number): Promise<{ scanned: boolean; locked: boolean }> {
+  const { PDFDocument, PDFName, PDFDict, PDFRawStream, PDFNumber } = await import('pdf-lib')
+  try {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false })
+    const step = Math.max(1, Math.floor(pages / 12))
+    let seen = 0, pictures = 0
+    for (let i = 0; i < doc.getPageCount(); i += step) {
+      seen++
+      const x = doc.getPage(i).node.Resources()?.lookupMaybe(PDFName.of('XObject'), PDFDict)
+      const big = x?.keys().some(k => {
+        const o = x.lookup(k)
+        if (!(o instanceof PDFRawStream) || o.dict.get(PDFName.of('Subtype')) !== PDFName.of('Image')) return false
+        const w = o.dict.lookup(PDFName.of('Width')), h = o.dict.lookup(PDFName.of('Height'))
+        return w instanceof PDFNumber && h instanceof PDFNumber && w.asNumber() * h.asNumber() > 500_000
+      })
+      if (big) pictures++
+    }
+    return { scanned: pictures > seen / 2, locked: doc.isEncrypted }
+  } catch {
+    return { scanned: false, locked: true }
+  }
+}
+
+function leadOf(runs: { t: string; face: string }[]): string | undefined {
+  const end = runs.findIndex(r => r.face !== runs[0].face)
+  if (end <= 0) return undefined
+  const text = runs.slice(0, end).map(r => r.t).join('').replace(/\s+/g, ' ').trim()
+  return text.length <= 40 ? text : undefined
+}
+
+type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
+
+export function pageLines(runs: Run[], page: number): TextLine[] {
+  if (!runs.length) return []
+  const rows: Run[][] = []
+  for (const r of runs) {
+    const last = rows.at(-1)?.at(-1)
+    if (last && Math.abs(last.y - r.y) < Math.max(last.h, r.h) * 0.45 && r.x >= last.x) rows.at(-1)!.push(r)
+    else rows.push([r])
+  }
+  const y = (row: Run[]) => row[0].y
+  // Two columns of print run down the page and jump back up. Anything else reads best from the top.
+  let jumps = 0
+  for (let i = 1; i < rows.length; i++) if (y(rows[i]) - y(rows[i - 1]) > 200 && rows[i][0].x > rows[i - 1][0].x + 60) jumps++
+  let ordered = rows
+  if (!jumps || rows.length < 30) {
+    const merged: Run[][] = []
+    for (const row of [...rows].sort((a, b) => y(b) - y(a))) {
+      const prev = merged.at(-1)
+      if (prev && Math.abs(y(prev) - y(row)) < Math.max(prev[0].h, row[0].h) * 0.45) prev.push(...row)
+      else merged.push([...row])
+    }
+    ordered = merged.map(m => m.sort((a, b) => a.x - b.x))
+  }
+  const drops = ordered.slice(1).map((r, i) => y(ordered[i]) - y(r)).filter(d => d > 0).sort((a, b) => a - b)
+  const leading = drops[Math.floor(drops.length * 0.35)] ?? 12
+  return ordered.map((row, i): TextLine => {
+    let text = ''
+    row.forEach((r, k) => {
+      if (k) {
+        const prev = row[k - 1], space = r.x - (prev.x + prev.w)
+        text += space > r.h * 1.8 ? '\t' : space > r.h * 0.12 && !text.endsWith(' ') ? ' ' : ''
+      }
+      text += r.t
+    })
+    const last = row.at(-1)!
+    const drop = i ? y(ordered[i - 1]) - y(row) : Infinity
+    const solid = row.filter(r => /\p{L}/u.test(r.t))
+    const every = (re: RegExp) => solid.length > 0 && solid.every(r => re.test(r.font))
+    return {
+      text: text.replace(/ *\t[ \t]*/g, '\t').replace(/ {2,}/g, ' ').trim(),
+      page, x: row[0].x, right: last.x + last.w,
+      gap: drop > leading * 1.22 || drop < 0,
+      italic: every(/italic|oblique|slanted|-It\b/i), bold: every(/bold|black|heavy/i),
+      lead: leadOf(solid.map(r => ({ t: r.t, face: r.font }))),
+    }
+  }).filter(l => l.text)
+}
+
+export type PdfPart = {
+  bytes: Uint8Array
+  /** Pages this part is responsible for, 1-based and inclusive. */
+  from: number
+  to: number
+  /** Pages before `from` that are included only so the reader can see what came before. */
+  context: number
+}
+
+/** The plan alone, so text and PDFs are cut the same way. */
+export function planParts(first: number, last: number, perPart: number, overlap: number): Omit<PdfPart, 'bytes'>[] {
+  const parts: Omit<PdfPart, 'bytes'>[] = []
+  for (let from = first; from <= last; from += perPart)
+    parts.push({ from, to: Math.min(last, from + perPart - 1), context: Math.min(overlap, from - 1) })
+  // A one-page tail costs a whole call for very little.
+  const tail = parts.at(-1)
+  if (parts.length > 1 && tail && tail.to - tail.from + 1 <= Math.floor(perPart / 4)) { parts.pop(); parts.at(-1)!.to = tail.to }
+  return parts
+}
+
+export async function extractPages(bytes: Uint8Array, pages: number[]): Promise<Uint8Array> {
+  const { PDFDocument } = await import('pdf-lib')
+  const src = await PDFDocument.load(bytes, { updateMetadata: false })
+  return copyPages(src, pages)
+}
+
+async function copyPages(src: import('pdf-lib').PDFDocument, pages: number[]) {
+  const { PDFDocument } = await import('pdf-lib')
+  const out = await PDFDocument.create()
+  for (const p of await out.copyPages(src, pages.map(n => n - 1))) out.addPage(p)
+  return out.save({ useObjectStreams: true })
+}
+
+export async function splitPdf(bytes: Uint8Array, pagesPerChunk: number, overlap = 0, range?: { from: number; to: number }): Promise<PdfPart[]> {
+  const { PDFDocument } = await import('pdf-lib')
+  const src = await PDFDocument.load(bytes, { updateMetadata: false })
+  const parts: PdfPart[] = []
+  for (const p of planParts(range?.from ?? 1, range?.to ?? src.getPageCount(), pagesPerChunk, overlap)) {
+    const pages = Array.from({ length: p.to - p.from + 1 + p.context }, (_, i) => p.from - p.context + i)
+    parts.push({ ...p, bytes: await copyPages(src, pages) })
+  }
+  return parts
+}

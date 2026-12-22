@@ -1,1 +1,7 @@
 node_modules
+dist
+*.pdf
+*.docx
+plays/
+*.offbook*
+.vercel
