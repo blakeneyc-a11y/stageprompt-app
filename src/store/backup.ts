@@ -1,7 +1,7 @@
 /** Moving a play between devices: one file out, one file in. */
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { recordAttempt } from '../core/practice'
-import type { Attempt, CastVoice, LineProgress, Play } from '../core/types'
+import type { Attempt, CastVoice, Character, LineProgress, Play } from '../core/types'
 import { audioKeys, getStoredAudio, getPlay, getProgress, putAudio, savePlay, saveProgress } from './db'
 import { getKeys, getSettings, setSettings } from './settings'
 import { cleanFile, PlayFileError, type PlayFile } from './validate'
@@ -27,10 +27,10 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
   // Built from the same whitelist that guards imports, so nothing private can ride along.
   const file: PlayFile = cleanFile({
     format: 'offbook-play', version: 1,
-    ...(forCast ? { play: { ...play, me: undefined }, madeWith: { voiceModel, acting, readDirections } } : { play, progress: [...(await getProgress(playId)).values()] }),
+    ...(forCast ? { play: { ...play, me: undefined, view: undefined, notes: play.notes?.filter(n => !n.private && !n.done) }, madeWith: { voiceModel, acting, readDirections } } : { play, progress: [...(await getProgress(playId)).values()] }),
   })
-  const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}.play`, json = JSON.stringify(file)
-  if (!withAudio && !forCast) return { name: `${name}.json`, blob: new Blob([json], { type: 'application/json' }) }
+  const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}`, json = JSON.stringify(file)
+  if (!withAudio && !forCast) return { name: `${name}.play.json`, blob: new Blob([json], { type: 'application/json' }) }
 
   const zip = zipToBlob()
   zip.add('play.json', strToU8(json), true)
@@ -49,7 +49,8 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
     onProgress?.(++done, wanted.length)
   }
   zip.add('audio/index.json', strToU8(JSON.stringify(index)), true)
-  return { name: `${name}.zip`, blob: zip.finish() }
+  // Phones and Macs unpack anything they recognise as a zip, and what falls out has no voices. This they leave alone.
+  return { name: `${name}.offbook`, blob: new Blob([zip.finish()], { type: 'application/octet-stream' }) }
 }
 
 /** Packs as it goes, handing finished stretches to the browser: a whole play's voices in memory twice over is too much for a phone. */
@@ -121,18 +122,25 @@ const handPicked = (mine?: CastVoice, theirs?: CastVoice) => {
   return v ? { voice: v } : {}
 }
 
+const known = <K extends string, T>(k: K, v: T | undefined) => (v === undefined ? {} : { [k]: v }) as { [P in K]?: T }
+const keepLook = (mine?: Character, theirs?: Character) => { const look = mine?.look ?? theirs?.look; return look ? { look } : {} }
+
 /** The more recently edited script wins; a voice chosen by hand on either side is kept.
  * Otherwise this device's voices stay, since their audio is already here. */
-export function mergePlays(mine: Play, theirs: Play): Play {
+export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play {
   const base = theirs.updatedAt >= mine.updatedAt ? theirs : mine
   const byId = (p: Play) => new Map(p.characters.map(c => [c.id, c]))
   const a = byId(mine), b = byId(theirs)
   const me = [mine.me, theirs.me].map(ids => ids?.filter(id => base.characters.some(c => c.id === id))).find(ids => ids?.length)
   return {
     ...base,
-    characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice) })),
+    characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice), ...keepLook(a.get(c.id), b.get(c.id)), ...known('bio', c.bio ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
+    // Written up on one device and not yet on the other: it was paid for once.
+    scenes: base.scenes.map(s => ({ ...s, ...known('views', s.views ?? (base === mine ? theirs : mine).scenes.find(x => x.id === s.id)?.views) })),
     narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice) },
     ...(me && { me }),
+    view: mine.view,
+    notes: fromDirector ? theirs.notes : base.notes,
     createdAt: Math.min(mine.createdAt, theirs.createdAt),
   }
 }
@@ -153,15 +161,28 @@ export function mergeProgress(mine: LineProgress | undefined, theirs: LineProgre
 /** The cast's copy, on a phone that can't make voices: script and voices must match its clips, so they come from the file. The part and progress stay. */
 const takeCastCopy = (mine: Play, theirs: Play): Play => {
   const me = mine.me?.filter(id => theirs.characters.some(c => c.id === id))
-  return { ...theirs, ...(me?.length && { me }) }
+  return { ...theirs, characters: theirs.characters.map(c => ({ ...c, ...keepLook(mine.characters.find(x => x.id === c.id), c) })), ...(me?.length && { me }), view: mine.view }
 }
 
 export type ImportOptions = {
   /** Counts the voices being stored. Ends short of the total when the device runs out of room. */
   onProgress?: (done: number, total: number) => void
+  /** Something they should know, though the play is in. */
+  onWarning?: (message: string) => void
 }
 
-export async function importFile(file: Blob, { onProgress }: ImportOptions = {}): Promise<Play> {
+/** Told by what is inside, because mail and phones rename things. A Word file is a zip too. */
+export async function isPlayFile(file: Blob): Promise<boolean> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer())
+  if (head[0] === 0x50 && head[1] === 0x4b) {
+    let found = false
+    try { unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: f => { if (f.name === 'play.json') found = true; return false } }) } catch { /* not one of ours */ }
+    return found
+  }
+  return /^\s*\{[\s\S]{0,200}"offbook-play"/.test(await file.slice(0, 400).text())
+}
+
+export async function importFile(file: Blob, { onProgress, onWarning }: ImportOptions = {}): Promise<Play> {
   if (file.size > MAX_ZIP) throw new PlayFileError(TOO_BIG)
   if (!file.size) throw new PlayFileError('This file is empty.')
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -171,7 +192,7 @@ export async function importFile(file: Blob, { onProgress }: ImportOptions = {})
 
   const adopt = data.madeWith && !getKeys().elevenlabs ? data.madeWith : undefined
   const mine = await getPlay(data.play.id)
-  const play = !mine ? data.play : adopt ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play)
+  const play = !mine ? data.play : adopt ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith)
   const progress = await getProgress(play.id)
   await savePlay(play)
   await saveProgress(play.id, data.progress.map(p => mergeProgress(progress.get(p.lineId), p)))
@@ -179,6 +200,7 @@ export async function importFile(file: Blob, { onProgress }: ImportOptions = {})
 
   const have = await audioKeys()
   const todo = sounds.filter(s => !have.has(s.key))
+  if (data.madeWith && !sounds.length) onWarning?.('This file came without the recorded voices. If you unzipped it, add the original file instead.')
   let done = 0
   onProgress?.(0, todo.length)
   for (let i = 0; i < todo.length; i += 40) {

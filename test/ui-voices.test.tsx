@@ -4,16 +4,31 @@ import { addPlay, clips, fakeEleven, fill, heard, maybe, nameOf, open, page, pau
 import { getPlay, listPlays, putAudio, savePlay } from '../src/store/db'
 import { getKeys, setKeys } from '../src/store/settings'
 import { planScene } from '../src/voice/lineaudio'
+import { briefWords } from '../src/ui/voices'
 
 beforeEach(wipe)
 afterEach(async () => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.cast li')].find(e => e.querySelector('h3')!.textContent!.startsWith(name))
 const voiceOf = (name: string) => row(name)?.querySelector('.voice b')?.textContent
 
+describe('a voice in words', () => {
+  const v = (gender: 'female' | 'male' | 'neutral', age: 'child' | 'young' | 'middle' | 'old', traits: string[] = [], accent?: string) => briefWords({ gender, age, traits, accent })
+  it('reads as a phrase', () => {
+    expect(v('female', 'child', ['bright', 'precise'], 'Canadian')).toBe('A bright, precise girl’s voice, Canadian')
+    expect(v('male', 'old', ['Weary', 'soft-spoken'])).toBe('A weary, soft-spoken older man’s voice')
+    expect(v('male', 'old')).toBe('An older man’s voice')
+    expect(v('female', 'middle', ['anxious'], 'British')).toBe('An anxious woman’s voice, British')
+    expect(v('neutral', 'middle')).toBe('A voice')
+    expect(v('neutral', 'young', ['honest'])).toBe('An honest young voice')
+    expect(v('female', 'young', ['unique'])).toBe('A unique young woman’s voice')
+    expect(v('male', 'middle', ['dry', 'a slight lisp', ' '], 'Welsh')).toBe('A dry man’s voice, Welsh, a slight lisp')
+  })
+})
+
 describe('voices', () => {
   it('works without a key: device voices, and a description to edit', async () => {
     await addPlay()
-    await press('Voices')
+    await press('Cast')
     await see('Add your ElevenLabs key and I’ll cast everyone')
     heard.length = 0
     await press('Hear a line from Mara')
@@ -21,13 +36,13 @@ describe('voices', () => {
     await press('Edit description for Mara')
     await fill('Qualities, with commas', 'gruff, patient')
     await press('Save description')
-    await see(/gruff, patient/)
+    await see(/A gruff, patient .*voice/)
   })
   it('casts everyone on the first visit, and keeps a voice picked by hand', async () => {
     await addPlay()
     const { calls } = fakeEleven()
     setKeys({ elevenlabs: 'sk_test_1234' })
-    await press('Voices')
+    await press('Cast')
     await until(() => voiceOf('Mara') && voiceOf('Tobin') && voiceOf('Stage directions'))
     await press('Change voice for Mara')
     await until(() => document.querySelectorAll('.picks li').length > 3)
@@ -63,6 +78,25 @@ describe('voices', () => {
     await until(() => voiceOf('Tobin'))
     const after = (await getPlay(p.id))!
     expect(after.characters[0].voice!.name).toBe('By Hand')
+  })
+  it('won’t start a scene until the voices are chosen, then uses them', async () => {
+    await addPlay()
+    let free = () => {}
+    const wait = new Promise<void>(ok => { free = ok })
+    const { calls } = fakeEleven()
+    const real = globalThis.fetch
+    vi.stubGlobal('fetch', async (u: string, i: RequestInit) => { if (String(u).includes('shared-voices')) await wait; return real(u, i) })
+    const [p] = await listPlays()
+    await open(`#/play/${p.id}/scene/${p.scenes[0].id}`)
+    await until(() => maybe('Start the scene'))
+    setKeys({ elevenlabs: 'sk_wait_1234' })
+    const button = await until(() => maybe('Finding voices…'))
+    expect(button).toHaveProperty('disabled', true)
+    free()
+    heard.length = 0
+    await press('Start the scene')
+    await until(() => calls.some(c => c.startsWith('/v1/text-to-speech/')))
+    expect(heard).toEqual([])
   })
   it('says so when the key is wrong, and still rehearses', async () => {
     await addPlay()
@@ -130,14 +164,16 @@ describe('moving to another device', () => {
     await press(/^More for/)
     await press('Save with voices')
     await until(() => files.length)
-    const file = new File([await files[0].arrayBuffer()], 'The Ferry Light.play.zip')
+    const file = new File([await files[0].arrayBuffer()], 'IMG_0042.bin') // mail and phones rename things
     await press('Delete from this device…')
     await press('Delete for good')
-    await until(() => page().includes('Learn your lines'))
+    await until(() => page().includes('It plays everyone else'))
     await press(/^Add a script/)
     const input = document.querySelector<HTMLInputElement>('input[type=file]')!
     Object.defineProperty(input, 'files', { value: [file], configurable: true })
     input.dispatchEvent(new Event('change', { bubbles: true }))
+    await see('This copy was set up for Tobin')
+    await press(/^Tobin/i)
     await see('1 line to go over')
     await press(/Scene Two/i)
     await press(/^Listen/)
@@ -146,6 +182,69 @@ describe('moving to another device', () => {
     await press('Play it')
     await until(() => clips.length)
     expect(heard.join()).not.toContain('floating')
+    // Somebody has recorded the voices, so there's no need to go on about keys.
+    await open()
+    await until(() => maybe(/^More for/))
+    expect(page()).not.toContain('ElevenLabs')
+  })
+  it('asks for a part when a play first arrives, whoever sent it, but not when it is brought up to date', async () => {
+    await addPlay()
+    const [p] = await listPlays()
+    const { exportPlay } = await import('../src/store/backup')
+    const own = new File([(await exportPlay(p.id)).blob], 'x')
+    const cast = new File([(await exportPlay(p.id, { forCast: true })).blob], 'cast.offbook')
+    await wipe()
+    await open('#/add')
+    const add = async (file: File) => {
+      const input = await until(() => document.querySelector<HTMLInputElement>('input[type=file]'))
+      Object.defineProperty(input, 'files', { value: [file], configurable: true })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    await add(own)
+    await see('Who are you playing?')
+    expect((await getPlay(p.id))!.me).toBeUndefined() // leaving now mustn't make them Tobin
+    await press(/^Mara/i)
+    await see(/You’re playing Mara/i)
+    await open('#/add')
+    await add(own)
+    await see(/You’re playing Mara/i)
+    // A cast file with no voices in it says so, before going on.
+    await open('#/add')
+    await add(cast)
+    await see('This file came without the recorded voices')
+    await press('Open the play')
+    await see(/You’re playing Mara/i)
+  })
+  it('puts what works first, and doesn’t push scans on a typed script', async () => {
+    await open('#/add')
+    await press('Paste text instead')
+    await fill('Paste the script', 'NORA\nYou are late again.\n\nTOM\nThe bridge was up, as you well know.')
+    await press('Next')
+    await until(() => document.querySelector('.choices'))
+    const heads = () => [...document.querySelectorAll('.choices h2')].map(h => h.textContent)
+    expect(heads()).toEqual(['Quick read', 'Have Claude read it'])
+    expect(page()).not.toContain('Best for scans')
+    setKeys({ anthropic: 'sk-ant' })
+    await until(() => heads()[0] === 'Have Claude read it')
+  })
+  it('makes the cast’s file, says where it went, and gives instructions that match the app', async () => {
+    await addPlay()
+    const files = grab()
+    await press('Share with the cast')
+    await press('Make the cast’s file')
+    await press(/^Save the file/)
+    await see('Saved to your downloads. Attach it to a message.')
+    expect(files).toHaveLength(1)
+    let text = ''
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async (x: { text: string }) => { text = x.text } })
+    await press('Send the instructions')
+    delete (navigator as any).share
+    expect(text).toMatch(/iPhone: .*Save to Files/)
+    expect(text).toMatch(/Android: .*Download/)
+    const asked = text.match(/Tap “(.+?)”/)![1]
+    await press('Close')
+    await open()
+    await until(() => maybe(new RegExp(`^${asked}`)))
   })
   it('asks for a second tap when a phone won’t share without one', async () => {
     await addPlay()

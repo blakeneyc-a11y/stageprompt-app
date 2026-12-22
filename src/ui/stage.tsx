@@ -1,17 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { recordAttempt, status } from '../core/practice'
-import { isLine, isMine, spoken, type Help, type Item, type LineItem, type LineProgress } from '../core/types'
+import { isLine, isMine, spoken, type Help, type Item, type LineItem, type LineProgress, type Seg } from '../core/types'
 import { getProgress, saveProgress } from '../store/db'
 import { getSettings } from '../store/settings'
 import { createSession, opening, type Result, type Session, type View } from '../stage/session'
 import { myParts } from './cast'
+import { saveNote } from '../core/director'
+import { NoteEditor } from './director'
 import { gel, PLAIN } from './gels'
-import { go, lineAudio, playPath, plural, useWakeLock, voiceKit } from './hooks'
+import { go, lineAudio, playPath, plural, usePlay, useWakeLock, voiceKit } from './hooks'
 import { Btn, Icon, IconBtn, Segmented } from './kit'
 import { lipsFor, Mouth } from './mouth'
+import { keepPlace, sectionKey } from './resume'
 import { StartDrill, useStart } from './scene'
 import { clearBooking, getBooking, player, watchBooking, whenInterrupted, type Booking } from './theatre'
-import { ItemText, Marked, MyWords, verdictWords } from './words'
+import { hopeless, ItemText, Marked, MyWords, segsFor, verdictWords } from './words'
 
 export function StagePage({ id }: { id: string }) {
   const booking = useSyncExternalStore(watchBooking, getBooking)
@@ -45,10 +48,29 @@ function Stage({ b }: { b: Booking }) {
     document.addEventListener('visibilitychange', hide)
     return () => { live = false; whenInterrupted(); document.removeEventListener('visibilitychange', hide); session.stop(); if (getBooking() === b) clearBooking() }
   }, [session])
+  useEffect(() => keepPlace(b, v), [b, v.at, v.step?.at, v.phase === 'finished'])
   useWakeLock(v.phase !== 'finished' && v.phase !== 'paused')
 
   if (v.phase === 'finished') return <Results b={b} v={v} progress={progress.current} onBack={back} />
   return <Live b={b} v={v} s={session} onLeave={back} />
+}
+
+/** Everything of mine that is said in one go from here, directions between included. `text` is all of it, or the part Build is on. */
+function mySegs(items: Item[], item: LineItem, me: string[] | undefined, text: string): Seg[] {
+  if (spoken(item).includes(text)) return segsFor(item.segs, text)
+  const segs: Seg[] = []
+  for (const i of items.slice(items.findIndex(x => x.id === item.id))) {
+    if (!isLine(i)) segs.push({ k: 'dir', t: i.text })
+    else if (isMine(i, me)) segs.push(...i.segs); else break
+    if (segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim() === text) break
+  }
+  return segsFor(segs, text)
+}
+/** How many lines the others still have before my next one. */
+function untilMine(items: Item[], at: number, me: string[] | undefined): number {
+  let n = 0
+  for (const i of items.slice(at)) { if (isMine(i, me) && spoken(i)) return n; if (isLine(i)) n++ }
+  return n
 }
 
 /** An iPhone's keyboard covers the bottom of the page rather than shrinking it. This lifts the typing box clear. */
@@ -72,6 +94,9 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const [help, setHelpState] = useState<Help>(b.help)
   const setHelp = (h: Help) => { setHelpState(h); s.setHelp(h) }
   const [typed, setTyped] = useState('')
+  const [noting, setNoting] = useState(false)
+  const { update } = usePlay(b.play.id)
+  const [noted, setNoted] = useState('')
   const [showLast, setShowLast] = useState(false)
   const me = b.play.me
   const item = v.item
@@ -82,6 +107,10 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const colour = who[0] ? gel(who[0].colour) : PLAIN
   const text = v.target ?? (item && isLine(item) ? spoken(item) : item?.text ?? '')
   const paused = v.phase === 'paused' || v.phase === 'trouble'
+  const segs = useMemo(() => (mine ? mySegs(b.scene.items, item, me, text) : []), [item, text])
+  const { moreOfMine } = v, { skipToMine, finish } = s
+  const through = b.mode === 'run' || b.mode === 'offbook'
+  const counts = [b.lines && (!v.step || v.total > 1) && `${Math.min(v.at + 1, v.total)} of ${v.total}`, v.step && `step ${v.step.at + 1} of ${v.step.total}`]
 
   useEffect(() => { setTyped('') }, [v.item, v.target])
   const page = useRef<HTMLElement>(null)
@@ -92,13 +121,14 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const tabbing = useRef(false)
   const keysRef = useRef<(e: KeyboardEvent) => void>(() => {})
   keysRef.current = e => {
+    if (noting) return
     if (e.key === 'Tab') tabbing.current = true
     if (e.repeat || (e.key === ' ' && tabbing.current && e.target instanceof HTMLButtonElement)) return
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return
     const k = e.key.toLowerCase()
     const act: Record<string, () => void> = {
       ' ': () => (v.phase === 'feedback' ? s.next() : v.phase === 'yours' ? s.done() : paused ? s.resume() : s.pause()),
-      l: () => { if (yours) s.prompt() }, arrowright: s.next, arrowleft: s.back, escape: onLeave, p: () => (paused ? s.resume() : s.pause()),
+      l: () => { if (yours && !b.live) s.prompt() }, arrowright: s.next, arrowleft: s.back, escape: onLeave, p: () => (paused ? s.resume() : s.pause()),
       r: () => { if (v.phase === 'feedback') s.again() },
     }
     if (act[k]) { e.preventDefault(); act[k]() }
@@ -114,11 +144,11 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     if (!item) return null
     if (!isLine(item)) return <ItemText item={item} />
     if (!yours) return <ItemText item={item} />
-    if (v.fade !== undefined) return <MyWords text={text} help="full" level={v.reveal === 2 ? 0 : v.fade} seed={item.id} />
-    if (v.reveal === 2) return <>{text}</>
-    // Directions stay on screen when all the words do; they are part of learning the line.
+    if (v.fade !== undefined) return <MyWords segs={segs} help="full" level={v.reveal === 2 ? 0 : v.fade} seed={item.id} />
+    if (v.reveal === 2) return <MyWords segs={segs} help="full" seed={item.id} />
+    // As printed, verse and all.
     if (help === 'full' && b.mode !== 'cues' && b.mode !== 'offbook' && !v.target) return <ItemText item={item} />
-    return <MyWords text={text} help={b.mode === 'cues' || b.mode === 'offbook' ? 'hidden' : help} seed={item.id} />
+    return <MyWords segs={segs} help={b.mode === 'cues' || b.mode === 'offbook' ? 'hidden' : help} seed={item.id} />
   }
   const face = who[0], lips = useMemo(() => face && lipsFor(face), [face])
   const speaking = v.phase === 'playing' && !paused
@@ -128,8 +158,8 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     <div className={`stage ${yours ? 'mine' : ''} ${v.phase}`} style={{ '--gel': colour, ...box } as CSSProperties}>
       <header>
         <IconBtn icon="close" label="Leave the scene" onClick={onLeave} />
-        <div className="where"><b>{b.title}</b><span>{b.lines ? `${Math.min(v.at + 1, v.total)} of ${v.total}` : ''}{v.step ? `${b.lines && b.lines.length > 1 ? ', ' : ''}step ${v.step.at + 1} of ${v.step.total}` : ''}</span></div>
-        <Lamp v={v} yours={yours} s={s} typing={!b.listener} />
+        <div className="where"><b>{b.title}</b><span>{counts.filter(Boolean).join(', ')}</span></div>
+        <Lamp v={v} yours={yours} s={s} typing={!b.listener} live={!!b.live} listening={b.mode === 'listen'} />
         <div className="track"><i style={{ width: `${100 * (v.step ? (v.at + v.step.at / v.step.total) / v.total : v.at / Math.max(1, v.total))}%` }} /></div>
       </header>
 
@@ -155,39 +185,46 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
             <b>{v.last.grade.score}%</b> {v.last.grade.score >= 100 ? 'Your last line was word perfect' : showLast ? <Marked grade={v.last.grade} /> : <span className="slips">{slips(v.last)}</span>}
           </button>
         )}
-        {v.phase === 'yours' && !b.listener && (
+        {v.phase === 'yours' && !b.listener && !b.live && (
           <form className="typing" onSubmit={e => { e.preventDefault(); if (typed.trim()) { setTyped(''); s.typed(typed) } }}>
             <input autoFocus aria-label="Type your line" placeholder="Type your line" value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit">Check</Btn>
           </form>
         )}
         {v.phase === 'feedback'
           ? <div className="acts"><Btn icon="again" onClick={s.again}>Again</Btn><Btn icon="ear" onClick={s.hear}>Hear it</Btn><Btn kind="main" onClick={s.next}>Next</Btn></div>
+          : b.live ? (yours && myTurn ? <div className="acts"><Btn kind="main" onClick={s.done}>They’ve said it</Btn></div> : null)
           : yours && (myTurn || v.phase === 'playing' || v.phase === 'loading')
             ? <div className="acts"><Btn onClick={s.prompt}>{v.reveal === 0 ? 'Line!' : 'Give me all of it'}</Btn>{b.listener && <Btn kind="main" disabled={v.phase !== 'yours'} onClick={s.done}>{v.phase === 'checking' ? 'Checking…' : 'I’ve finished'}</Btn>}</div>
+            : through && !yours && !moreOfMine ? <div className="ahead"><Btn onClick={finish}>Finish here</Btn></div>
+            : through && !yours && moreOfMine && untilMine(b.scene.items, v.at, me) > 2 ? <div className="ahead"><Btn onClick={skipToMine}>Skip to my next line</Btn></div>
             : null}
         <div className="transport">
           <IconBtn icon="prev" label="Back a line" onClick={s.back} />
           <button type="button" className="big" aria-label={paused ? 'Carry on' : 'Pause'} onClick={() => (paused ? s.resume() : s.pause())} disabled={v.phase === 'feedback'}><Icon name={paused ? 'play' : 'pause'} size={30} /></button>
           <IconBtn icon="next" label="Skip this line" onClick={s.next} />
         </div>
-        {b.mode === 'run' && <Segmented<Help> label="How much of your lines to show" value={help} onChange={setHelp} options={[{ v: 'full', t: 'Words' }, { v: 'initials', t: 'Letters' }, { v: 'hidden', t: 'Nothing' }]} />}
+        {b.directing && <Btn icon="edit" onClick={() => { if (v.phase !== 'yours' && !paused) s.pause(); setNoting(true) }}>{noted || 'Add a note'}</Btn>}
+        {b.mode === 'run' && !b.live && <Segmented<Help> label="How much of your lines to show" value={help} onChange={setHelp} options={[{ v: 'full', t: 'Words' }, { v: 'initials', t: 'Letters' }, { v: 'hidden', t: 'Nothing' }]} />}
       </footer>
+      {noting && <NoteEditor play={b.play} scene={b.scene} item={item} onClose={() => setNoting(false)}
+        onSave={n => { setNoting(false); update(p => saveNote(p, n)).then(() => setNoted('Noted. Add another'), () => setNoted('That note couldn’t be saved')) }} />}
     </div>
   )
 }
 const slips = (r: Result) => {
   const w = r.grade.words.filter(x => x.s !== 'ok')
   if (!w.length) return 'You added a word or two'
-  return w.slice(0, 2).map(x => (x.s === 'missed' ? `left out “${bare(x.t)}”` : x.said ? `“${bare(x.t)}”, not “${x.said}”` : `“${bare(x.t)}”`)).join(', ') + (w.length > 2 ? `, and ${w.length - 2} more` : '')
+  if (hopeless(r.grade)) return r.grade.said ? `You said “${r.grade.said}”` : 'I couldn’t make that out'
+  return `You ${w.slice(0, 2).map(x => (x.s === 'missed' || !x.said ? `left out “${bare(x.t)}”` : `said “${x.said}” for “${bare(x.t)}”`)).join(', ')}${w.length > 2 ? `, and ${w.length - 2} more` : ''}`
 }
 const bare = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
 
 /** The prompt desk's cue light: red for stand by, green for go, breathing with your voice while you speak. */
-function Lamp({ v, yours, s, typing }: { v: View; yours: boolean; s: Session; typing: boolean }) {
+function Lamp({ v, yours, s, typing, live, listening }: { v: View; yours: boolean; s: Session; typing: boolean; live: boolean; listening: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => s.onLevel(n => ref.current?.style.setProperty('--level', n.toFixed(2))), [s])
   const go = v.phase === 'yours'
-  const say = v.phase === 'trouble' ? 'Stopped' : v.phase === 'paused' ? 'Paused' : v.phase === 'loading' ? 'Fetching voice' : v.phase === 'checking' ? 'Checking' : v.phase === 'feedback' ? '' : go ? (typing ? 'Type it' : 'Go') : yours ? 'Your line' : 'Stand by'
+  const say = v.phase === 'trouble' ? 'Stopped' : v.phase === 'paused' ? 'Paused' : v.phase === 'loading' ? 'Fetching voice' : v.phase === 'checking' ? 'Checking' : v.phase === 'feedback' ? '' : go ? (live ? 'Their line' : typing ? 'Type it' : 'Go') : yours ? 'Your line' : listening || live ? '' : 'Stand by'
   return say ? <span ref={ref} className={`lamp ${go ? 'go' : ''}`} role="status"><i />{say}</span> : null
 }
 
@@ -211,12 +248,13 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
   const me = myParts(b.play)[0]
   const n = b.play.scenes.findIndex(s => s.id === b.scene.id)
   const nextScene = b.play.scenes.slice(n + 1).find(s => s.items.some((i: Item) => isMine(i, b.play.me)))
-  const againConfig = { ...b, settings: getSettings(), from: 0 }
+  // Lines that came round twice only need asking once.
+  const againConfig = { ...b, settings: getSettings(), from: 0, step: undefined, lines: b.lines?.filter((x, i, a) => a.findIndex(y => y.line.id === x.line.id) === i) }
   if (b.mode === 'listen' || !all.length) return (
     <div className="page narrow end" style={{ '--gel': gel(me?.colour) } as CSSProperties}>
-      <h1>{b.mode === 'listen' ? 'End of section' : 'Nothing marked this time'}</h1>
+      <h1>{b.mode === 'listen' || b.live ? 'End of section' : 'Nothing marked this time'}</h1>
       <div className="row"><Btn kind="main" onClick={onBack}>Choose what’s next</Btn><Btn icon="again" disabled={wait} onClick={() => void start(againConfig, !b.listener)}>Play it again</Btn></div>
-      {b.mode === 'listen' && nextScene && <Btn onClick={() => void start({ ...againConfig, scene: nextScene, title: nextScene.title })}>Next section: {nextScene.title}</Btn>}{sheet}
+      {b.mode === 'listen' && !b.directing && nextScene && <Btn onClick={() => void start({ ...againConfig, scene: nextScene, title: nextScene.title, place: sectionKey(nextScene, b.mode) })}>Next section: {nextScene.title}</Btn>}{sheet}
     </div>
   )
   return (
@@ -224,8 +262,8 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
       <div className="banner score"><header className="top"><IconBtn icon="back" label="Back" onClick={onBack} /></header>
         {me && <div className="face"><Mouth lips={lipsFor(me)} colour={me.colour} open={.15 + score / 118} /></div>}
         <p className="big">{score}%</p>
-        <h1>{score >= 100 && !prompts ? 'Word perfect.' : missed.length ? `${plural(missed.length, 'line')} to tidy up` : 'Every line solid enough to build on.'}</h1>
-        <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}. {b.title}.</p></div>
+        <h1>{score >= 100 && !prompts ? 'Word perfect.' : missed.length ? `${plural(missed.length, 'line')} to tidy up` : 'Nearly word perfect. Nothing to go over.'}</h1>
+        <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}.{b.title === b.scene.title && ` ${b.title}.`}</p></div>
       <div className="row">
         {missed.length > 0 && <StartDrill play={b.play} lines={missed.map(r => ({ scene: home(r.line), line: r.line }))} title="Lines to tidy up" kind="main">Go over those now</StartDrill>}
         <Btn icon="again" kind={missed.length ? 'plain' : 'main'} disabled={wait} onClick={() => void start(againConfig, !b.listener)}>Run it again</Btn>

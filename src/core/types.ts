@@ -25,6 +25,13 @@ export type LineItem = {
 export type DirItem = { id: string; kind: 'dir'; text: string; page?: number; flag?: string; cut?: boolean }
 export type Item = LineItem | DirItem
 
+/** A section as one character lives it. Written to the actor: "You come down to breakfast and find a stranger at the table." */
+export type SceneView = {
+  t: string
+  /** What this character is after here, as a plain phrase: "to get him out before Sylvia takes to him". */
+  want?: string
+}
+
 export type Scene = {
   id: string
   /** "Act One". Absent when the play has no acts. */
@@ -34,6 +41,8 @@ export type Scene = {
   summary?: string
   /** True when the script itself has no break here and the reader proposed one. */
   proposed?: boolean
+  /** By character id, for the ones who are in it. */
+  views?: Record<string, SceneView>
   items: Item[]
 }
 
@@ -66,6 +75,23 @@ export type CastVoice = {
   chosen?: boolean
 }
 
+/** How their mouth is drawn. Whatever is left out follows from the brief. */
+export type Look = { mouth: 'female' | 'male' | 'child'; hair: 'none' | 'moustache' | 'goatee' | 'beard'; teeth: 'even' | 'gap' | 'fangs' | 'gold' }
+
+/** Notes for whoever plays them, drawn from the script and nothing else. Written about them ("Owen draws..."), so the whole cast can read it. */
+export type Bio = {
+  /** Who they are and what has happened to them before the play starts. */
+  background: string
+  /** What they want, why, and what stands in the way. */
+  wants: string
+  /** How they change from their first entrance to their last. */
+  journey?: string
+  /** What they make of the others, seen from their side. */
+  others: { id: string; t: string }[]
+  /** What the script leaves for the actor to decide. */
+  open?: string[]
+}
+
 export type Character = {
   id: string
   /** Display name, "Mr. Lawrence". */
@@ -77,8 +103,23 @@ export type Character = {
   voice?: CastVoice
   /** Index into the gel palette. Stable for the life of the play. */
   colour: number
+  look?: Partial<Look>
+  bio?: Bio
   /** Who doubles this part, as the script says: "Actor Four". Everyone with the same one is played by the same person. */
   track?: string
+}
+
+export type NoteKind = 'acting' | 'blocking' | 'tech'
+/** A director's note, on a line, a section or the whole play. */
+export type DirectorNote = {
+  id: string; kind: NoteKind; text: string; at: number
+  scene?: string
+  item?: string
+  /** Character ids. Absent when it's for everyone. */
+  who?: string[]
+  /** Stays on the director's device. */
+  private?: boolean
+  done?: boolean
 }
 
 export type Play = {
@@ -91,6 +132,9 @@ export type Play = {
   narrator: { brief: VoiceBrief; voice?: CastVoice }
   /** The characters the person is playing: usually one, more when parts are doubled. */
   me?: string[]
+  /** Set when the person here is directing. `me` is kept, for going back to acting. */
+  view?: 'director'
+  notes?: DirectorNote[]
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }
   createdAt: number
   updatedAt: number
@@ -119,10 +163,12 @@ export type Settings = {
   strict: 'word' | 'sense'
 }
 export const DEFAULT_SETTINGS: Settings = {
-  voiceModel: 'eleven_v4', readDirections: false, acting: 'acted', speed: 1, patience: 1000, listenWith: 'auto', strict: 'word',
+  voiceModel: 'eleven_v4', readDirections: false, acting: 'acted', speed: 1, patience: 1400, listenWith: 'auto', strict: 'word',
 }
 
 export const spoken = (l: LineItem) => l.segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim()
 export const isLine = (i: Item): i is LineItem => i.kind === 'line'
 export const isMine = (i: Item, me: string[] | undefined): i is LineItem => i.kind === 'line' && !!me && i.who.some(w => me.includes(w))
+/** The parts to treat as the person's own: none when they are directing. */
+export const partsOf = (p: Play): string[] | undefined => (p.view === 'director' ? undefined : p.me)
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)

@@ -53,10 +53,11 @@ export function quickItems(source: TextLine[], opts: Options = {}): QuickItems {
   const { items, unsure } = readBody(lines, layout, span, opts.kind)
   const title = findTitle(lines.slice(0, span.from), !opts.scanned)
   const speakers = layout.names.people.map((p, i) => ({ name: ranked(p), aliases: p.aliases, seen: layout.seen[i] ?? 0 })).filter(p => p.seen > 0)
-  const cast = speakers.map((p): CastEntry => {
+  const tracks = castTogether(front, speakers)
+  const cast = speakers.map((p, i): CastEntry => {
     const listed = front.entries.find(e => e.name === p.name || p.aliases.includes(e.name))
     const next = listed && front.entries[front.entries.indexOf(listed) + 1]?.description
-    return { name: p.name, aliases: p.aliases, ...(listed?.description && { description: listed.description }), brief: briefFrom(p, listed?.description, items, next) }
+    return { name: p.name, aliases: p.aliases, ...(listed?.description && { description: listed.description }), ...(tracks[i] && { playedBy: tracks[i] }), brief: briefFrom(p, listed?.description, items, next) }
   })
   const lineCount = items.filter(i => i.kind === 'line').length
   const total = items.reduce((n, i) => n + weigh(i), 0)
@@ -194,39 +195,225 @@ function nameNumbers(lines: TextLine[]): TextLine[] {
 
 // ---------- cast list ----------
 
-type Front = { entries: { name: string; aliases: string[]; description?: string }[]; lines: Set<number> }
+type Entry = { name: string; aliases: string[]; description?: string; /** The line it was printed on: "INSPECTOR / BAKER" makes two of a row. */ row: number; /** Only named in passing so far, so a line of their own is still welcome. */ passing?: boolean }
+/** Parts played by one actor, and the script's label for that actor if it has one. */
+type Doubling = { label?: string; names: string[] }
+type Front = { entries: Entry[]; lines: Set<number>; doubling: Doubling[] }
 
 /** "MARGIT, a widow of sixty" */
 const ENTRY = /^((?:\p{Lu}[\p{L}.'’]*|of|the|and|de|&)(?:[ -](?:\p{Lu}[\p{L}.'’]*|\d+|of|the|and|de|&)){0,4})\s*(?:[,:;(\t]|\s[-–—]\s|[—–]|\.{2,}|$)\s*(.*)$/u
 
 function castList(lines: TextLine[]): Front {
-  const out: Front = { entries: [], lines: new Set() }
+  const out: Front = { entries: [], lines: new Set(), doubling: [] }
   const at = lines.findIndex(l => isCastHeading(l.text))
   if (at < 0 || at > lines.length * 0.4 + 40) return out
   out.lines.add(at)
-  for (let i = at + 1; i < Math.min(lines.length, at + 90); i++) {
+  const known = (n: string) => out.entries.find(e => nameKey(e.name) === nameKey(n))
+  const list = (name: string, row: number, description?: string) => {
+    const e = known(name)
+    if (!e) out.entries.push({ name: displayName(name), aliases: [], description, row })
+    else if (e.passing) { e.description = description ?? e.description; e.passing = false }
+  }
+  const passing: string[] = []
+  /** An actor's label on a line of its own, over the parts they play. */
+  let over: { label: string; x: number; names: string[] } | undefined
+  let i = at + 1, colons = false
+  for (; i < Math.min(lines.length, at + 90); i++) {
     const t = lines[i].text
     if (headingOf(t) || isSettingHeading(t)) break
-    const m = ENTRY.exec(t)
+    // "ACTOR FOUR plays the Inspector and the Baker"
+    const does = HIRED_PLAYS.exec(t)
+    if (does) { out.doubling.push({ label: does[1], names: partsOf(does[2]) }); passing.push(...partsOf(does[2])); over = undefined; out.lines.add(i); continue }
+    // "The INSPECTOR and the" is the start of a sentence that runs on.
+    const last = out.entries.at(-1), m = opensDoubling(t) || / (?:and|the|of|&)$/i.test(t) ? null : ENTRY.exec(t)
     const name = m?.[1].replace(/[.\s]+$/, '').replace(/^(?:An?|AN?)\s+(?=\p{Lu})/u, '')
+    // "ACTOR FOUR: Inspector / Baker / a Dog"
+    const plays = m && name && isLabel(name) && !known(name) ? playedBy(name, m[2]) : undefined
+    if (plays) {
+      list(name!, i)
+      out.doubling.push({ label: name, names: plays })
+      passing.push(...plays)
+      over = undefined
+      out.lines.add(i)
+      continue
+    }
+    if (over && lines[i].x > over.x + 6 && !opensDoubling(t)) {
+      const part = ENTRY.exec(t.replace(/^(?:the|an?)\s+(?=\p{Lu})/iu, ''))
+      if (part) { list(part[1].replace(/[.\s]+$/, ''), i, part[2].replace(/^\(|\)$/g, '').trim() || undefined); over.names.push(part[1]); out.lines.add(i); continue }
+    }
+    // "INSPECTOR, a policeman / BAKER, a tradesman"
+    const row = opensDoubling(t) ? undefined : slashed(t)
+    if (row) {
+      if (row.some(r => r.description) && row.every(r => known(r.name) && !known(r.name)!.passing)) break
+      for (const r of row) { const fresh = !known(r.name); list(r.name, i, r.description); if (fresh) known(r.name)!.passing = true }
+      out.doubling.push({ names: row.map(r => r.name) })
+      colons ||= /[^\s:]\s*:\s/.test(t)
+      over = undefined
+      out.lines.add(i)
+      continue
+    }
     if (m && name && (lines[i].gap || !out.entries.length || lines[i].x <= lines[at + 1].x + 6 || name === name.toUpperCase())) {
+      const pair = SAME_ACTOR.test(m[2]) ? name.split(/\s+(?:and|AND|&)\s+/) : [name]
       // The second time a name opens a line, the play has begun.
-      if (out.entries.some(e => nameKey(e.name) === nameKey(name))) break
+      const colon = /^\s*:/.test(t.slice(m[1].length))
+      if (pair.length === 1 && known(name) && (!known(name)!.passing || (colon && !colons)) && !SAME_ACTOR.test(m[2])) break
+      colons ||= colon
       // "WOMAN 1, WOMAN 2: market traders" is one description for two people.
       const more = /^((?:\p{Lu}[\p{Lu}\d'’. -]*(?:,|&|and)?\s*)+)\s*(?:[:(\t]|\s[-–—]\s|$)\s*(.*)$/u.exec(m[2])
-      const others = more && /[,&]/.test(t.slice(0, t.length - more[2].length)) ? more[1].split(/,|&|\band\b/).map(n => n.trim()).filter(n => /\p{Lu}{2}/u.test(n) && !/^J\.? ?P\.?$|^[A-Z.]{2,5}$/.test(n)) : []
-      const description = (others.length ? more![2] : m[2]).replace(/^\(|\)$/g, '').trim() || undefined
-      for (const n of [name, ...others]) if (!out.entries.some(e => nameKey(e.name) === nameKey(n))) out.entries.push({ name: displayName(n), aliases: [], description })
-    } else if (out.entries.length && t.length < 400) {
-      const last = out.entries.at(-1)!, usual = out.entries.filter(e => e.description).length > 1
+      const others = more && !ONLY_LABEL.test(m[2]) && /[,&]/.test(t.slice(0, t.length - more[2].length)) ? more[1].split(/,|&|\band\b/).map(n => n.trim()).filter(n => /\p{Lu}{2}/u.test(n) && (!/^J\.? ?P\.?$|^[A-Z.]{2,5}$/.test(n) || SAME_ACTOR.test(more[2]))) : []
+      const description = (others.length ? more![2] : m[2]).replace(/^\(([^()]*)\)$/, '$1').replace(/^\(([^()]*)$|^([^()]*)\)$/, '$1$2').trim() || undefined
+      for (const n of [...pair, ...others]) list(n, i, description)
+      over = isLabel(name) && !description ? { label: name, x: lines[i].x, names: [] } : undefined
+      if (over) { const o = over; out.doubling.push({ label: o.label, names: o.names }) }
+    } else if (last && t.length < 400) {
+      const usual = out.entries.filter(e => e.description).length > 1
       // A paragraph of its own is a note or the play's first direction, unless descriptions here are set that way.
-      if (lines[i].gap && usual && (!last.description || /[.!?)]$/.test(last.description) || /^[([]/.test(t))) {
+      if (lines[i].gap && usual && !opensDoubling(t) && (!last.description || /[.!?)]$/.test(last.description) || /^[([]/.test(t))) {
         const goesOn = lines.slice(i + 1, i + 6).some(l => l.gap && ENTRY.exec(l.text)?.[2] && !/^[^,;(\t–—-]*[:.]/.test(l.text) && !headingOf(l.text))
         if (!goesOn) break
-      } else last.description = joinText(last.description ?? '', t)
+      }
+      // A sentence about who doubles whom starts afresh, so that it can be told from what came before.
+      last.description = opensDoubling(t) ? `${last.description ?? ''}\n${t}` : joinText(last.description ?? '', t)
     } else if (!out.entries.length && i > at + 4) break
     out.lines.add(i)
   }
+
+  out.entries.forEach((e, n) => {
+    if (!e.description) return
+    const mates = out.entries.filter(o => o.row === e.row).map(o => o.name)
+    const read = takeDoubling(e.description, mates, out.entries[n - mates.length]?.name)
+    e.description = read.rest
+    out.doubling.push(...read.found)
+  })
+  // A note on doubling often stands below the list, in paragraphs of its own.
+  for (let whole = true, k = i; k < Math.min(lines.length, i + 15) && !headingOf(lines[k].text);) {
+    let end = k + 1
+    while (end < lines.length && !lines[end].gap && !headingOf(lines[end].text)) end++
+    const read = takeDoubling(lines.slice(k, end).map(l => l.text).reduce((a, b) => (opensDoubling(b) ? `${a}\n${b}` : joinText(a, b))), [])
+    out.doubling.push(...read.found)
+    whole &&= !!read.found.length && !read.rest
+    if (whole) for (let j = k; j < end; j++) out.lines.add(j)
+    k = end
+  }
+  for (const n of [...passing, ...out.doubling.flatMap(d => d.names)]) if (!known(n)) out.entries.push({ name: displayName(n), aliases: [], row: -1, passing: true })
+  return out
+}
+
+// ---------- doubling ----------
+
+/** Either case, for words in a pattern where capitals matter elsewhere. */
+const ci = (s: string) => s.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
+// Each word can be read one way only, or a page of capitals would take for ever.
+const CAP = `(?!${ci('and')} )` + "(?:(?:Mr|Mrs|Ms|Dr|St|MR|MRS|MS|DR|ST)\\.|\\p{Lu}[\\p{L}\\d'’-]*)"
+const PART = `(?:(?:${ci('the')}|${ci('an')}|${ci('a')}) )?(?!(?:${ci('the')}|${ci('an')}|${ci('a')}) )${CAP}(?: (?:${CAP}|\\d+|of|the))*`
+const AND = `(?: ?, ?(?:${ci('and')} )?| ?[/&+] ?| ${ci('and')} )`
+const PARTS = `${PART}(?:${AND}${PART})*`, SEVERAL = `${PART}(?:${AND}${PART})+`
+const ACTOR = `(?:${['actor', 'actress', 'performer', 'player', 'person'].map(ci).join('|')})`
+const BE = `(?:(?:${['is', 'are', 'was', 'were', 'may be', 'can be', 'could be', 'should be', 'must be', 'to be', 'will be'].map(ci).join('|')}) )?(?:(?:${ci('both')}|${ci('all')}|${ci('also')}) )?`
+const PLAYED = `(?:${['played', 'performed', 'doubled', 'taken'].map(ci).join('|')})`
+const SAME = `(?:${ci('the same')}|${ci('same')}|${ci('one')}|${ci('a single')}) ${ACTOR}`
+const ALSO = `(?:${['also plays', 'also playing', 'also doubles as', 'also doubles', 'doubles as', 'doubles with', 'doubling as', 'doubling with', 'doubled with', 'doubled by', 'to double as', 'to double with', 'later plays'].map(ci).join('|')}):?`
+const COUNTED = `(?:\\d{1,2}|[A-H]|${['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'].map(ci).join('|')})`
+const NTH = `(?:\\d{1,2}(?:st|nd|rd|th)|${['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'].map(ci).join('|')})`
+const HIRED = `(?:${['actor', 'actress', 'performer', 'player'].map(ci).join('|')})`, ANY_HIRED = `(?:${HIRED}|${ci('man')}|${ci('woman')})`
+const LABEL = `(?:${HIRED} (?:# ?)?${COUNTED}|${NTH} ${HIRED})(?![\\p{L}\\d])`
+/** Labels that could also be somebody in the story: "Woman 2". */
+const MAYBE_LABEL = `(?:${ANY_HIRED} (?:# ?)?${COUNTED}|${NTH} ${HIRED})`
+const HIRED_PLAYS = new RegExp(`^\\W*((?:${ci('the')} )?${MAYBE_LABEL}) (?:${ci('also')} )?(?:${ci('plays')}|${ci('doubles as')}):? (${PARTS})[.)]*$`, 'u')
+const ONLY_LABEL = new RegExp(`^\\W*(?:${PLAYED} ${ci('by')} )?${LABEL}\\W*$`, 'u')
+const SAME_ACTOR = new RegExp(`^\\W*${BE}(?:${PLAYED} ${ci('by')} )?${SAME}\\W*$`, 'u')
+
+/** "Actor Four", "Woman 2": somebody hired, not somebody in the story. Not always, so it takes a list of parts to be believed. */
+const isLabel = (name: string) => new RegExp(`^(?:${ci('the')} )?${MAYBE_LABEL}$`, 'u').test(name)
+
+const partsOf = (text: string) => text.split(new RegExp(AND, 'u')).map(n => n.trim().replace(/^(?:the|an?)\s+(?=\p{Lu})/iu, '')).filter(Boolean)
+
+/** What follows an actor's label, if it is a list of parts: "Nell / the Judge / a Dog". */
+function playedBy(label: string, text: string): string[] | undefined {
+  const t = text.replace(/^\s*(?:also\s+)?(?:plays?\s+|playing\s+)?/i, '').replace(/^\(|[).\s]+$/g, '').trim()
+  if (!new RegExp(`^${PARTS}$`, 'u').test(t)) return undefined
+  const names = partsOf(t)
+  // "MAN 1: Tall" describes somebody. An actor with a number, two or more names, or capitals don't.
+  return new RegExp(LABEL, 'u').test(label) || (names.length > 1 && (/[/&]/.test(t) || t === t.toUpperCase())) ? names : undefined
+}
+
+/** One line for several people: "INSPECTOR / BAKER, 50s", or each with a description. Slashes in brackets or in a description don't count. */
+function slashed(text: string): { name: string; description?: string }[] | undefined {
+  if (!text.includes('/')) return undefined
+  const bare = text.replace(/\([^)]*\)/g, m => m.replace(/\//g, '|')), pieces = bare.split(/\s*\/\s*/)
+  if (pieces.length < 2) return undefined
+  const read = pieces.map(p => ENTRY.exec(p.replace(/^(?:the|an?)\s+(?=\p{Lu})/iu, '')))
+  const spaced = / \/ /.test(bare), caps = (n: string) => n === n.toUpperCase()
+  const ok = read.every((m, k) => m && (k === 0 || (caps(m[1]) && caps(read[0]![1]) && m[1].length > 2) || !read[k - 1]![2] || (spaced && !!m[2])))
+  if (!ok) return undefined
+  const all = read.map(m => ({ name: m![1].replace(/[.\s]+$/, ''), description: m![2].replace(/^\(([^()]*)\)$/, '$1').replace(/^([^()]*)\)$/, '$1').replace(/\|/g, '/').trim() || undefined }))
+  // A description after the last of several bare names is for all of them.
+  const shared = all.slice(0, -1).every(a => !a.description) ? all.at(-1)!.description : undefined
+  return shared ? all.map(a => ({ ...a, description: shared })) : all
+}
+
+/** Does this line say who doubles whom, rather than introduce somebody? */
+const OPENS = new RegExp(`^[^\\p{L}\\d]*(?:(?:${['suggested', 'possible'].map(ci).join('|')}) )?(?:${ci('doubling')}\\b|${ALSO}|${PLAYED} ${ci('by')} |${SAME}|${ci('the actor playing')} |${SEVERAL} ${BE}${PLAYED}(?: |$)|${PART},? (?:${ci('who')} )?${ALSO})`, 'u')
+const opensDoubling = (t: string) => OPENS.test(t)
+
+/** Picks out what a description says about doubling, and leaves the rest. `self` is everyone it describes. */
+function takeDoubling(text: string, self: string[], before?: string): { rest?: string; found: Doubling[] } {
+  const found: Doubling[] = []
+  const stop = '(?=$|[\\n.,;:)\\]–—]| [-–—(])'
+  let rest = text
+  const take = (pattern: string, read: (m: string[]) => Doubling | Doubling[] | undefined) => {
+    rest = rest.replace(new RegExp(pattern, 'gu'), (...m: string[]) => {
+      const d = read(m)
+      if (!d) return m[0]
+      found.push(...[d].flat())
+      return '\n'
+    })
+  }
+  const by = `${BE}${PLAYED} ${ci('by')} `
+  const START = '(?<=^|[\\n.;(]) ?', actorPlaying = `(?:${ci('the actor playing')} )`
+  // "Doubling: INSPECTOR/BAKER; NURSE/COOK"
+  take(`${START}(?:(?:${ci('suggested')}|${ci('possible')}) )?${ci('doubling')} ?[:–—-]? ?((?:${SEVERAL})(?: ?[;.] ?${SEVERAL})*)`, m => m[1].split(/\s*[;.]\s*(?=\S)/).map(g => ({ names: partsOf(g) })))
+  take(`(${SEVERAL})[,:]? ?(?:[–—-] )?${by}(?:${SAME}|(${LABEL}))`, m => ({ label: m[2], names: partsOf(m[1]) }))
+  take(`${SAME} (?:(?:${ci('should')}|${ci('may')}|${ci('can')}) )?(?:${ci('plays')}|${ci('play')}|${ci('doubles as')}) (?:${ci('both')} )?(${SEVERAL})`, m => ({ names: partsOf(m[1]) }))
+  take(`${START}(${LABEL}) (?:${ci('also')} )?(?:${ci('plays')}|${ci('doubles as')}) (${PARTS})`, m => ({ label: m[1], names: partsOf(m[2]) }))
+  take(`${START}${actorPlaying}(${PART}) (?:${ci('also')} )?(?:${ci('plays')}|${ci('doubles as')}) (${PARTS})`, m => ({ names: [...partsOf(m[1]), ...partsOf(m[2])] }))
+  take(`${START}(${PART}),? (?:${ci('who')} )?${ALSO} (${PARTS})`, m => ({ names: [...partsOf(m[1]), ...partsOf(m[2])] }))
+  if (self.length) {
+    take(`(?:(?:${ci('who')}|${ci('and')}) )?(?:${by})?${SAME} (?:${ci('as')}|${ci('who plays')}) (${PARTS})`, m => ({ names: [...self, ...partsOf(m[1])] }))
+    take(`(?:(?:${ci('who')}|${ci('and')}) )?${ALSO} (${PARTS})`, m => ({ names: [...self, ...partsOf(m[1])] }))
+    // "INSPECTOR, also BAKER", but not "NURSE, also Irish".
+    take(`(?<=^|[\\n,;(] ?)${ci('also')} (?=\\p{Lu}{3})(${PARTS})`, m => ({ names: [...self, ...partsOf(m[1])] }))
+    // "BAKER, played by the same actor", straight after the INSPECTOR.
+    take(`(?:${by})?${SAME}${stop}`, () => (self.length > 1 ? { names: self } : before ? { names: [before, ...self] } : undefined))
+    take(`(?:${by}|(?<=^|[\\n.,;(\\[–—-]) ?)(${LABEL})${stop}`, m => ({ label: m[1], names: self }))
+  }
+  // "DOUBLING", standing over the pairs.
+  rest = rest.replace(/\n[^\p{L}\n]*(?:suggested |possible )?doubling\W*$/iu, '')
+  if (!found.length) return { rest: rest.replace(/\s*\n\s*/g, ' ').trim() || undefined, found }
+  const left = rest.replace(/[([][\s.;,]*\n[\s.;,]*[)\]]/g, '\n').replace(/\n\s*\n\s*\./g, '\n').replace(/\n[\s.]*$/, '').replace(/[([]\s*[)\]]/g, ' ').replace(/\s*[,;–—-]*\s*[([]?\n\s*[)\]]?(?=[\s.,;]|$)/g, ' ').replace(/\s*\n\s*/g, ' ').replace(/([.!?])\s*[.,;]+/g, '$1').replace(/\s+(?=[.,;])/g, '').replace(/\s+/g, ' ').replace(/^[\s.,;:)\]–—-]+|[\s,;:([–—-]+$/g, '')
+  return { ...(/[\p{L}\d]/u.test(left) && { rest: left }), found }
+}
+
+/** The track each speaker is on, if they share an actor. Several notes may each give part of a chain. */
+function castTogether({ doubling, entries }: Front, speakers: { name: string; aliases: string[] }[]): (string | undefined)[] {
+  const cast = new Cast(speakers.map(s => ({ name: s.name, aliases: [...s.aliases] })))
+  const groups: { label?: string; who: number[] }[] = []
+  for (const d of doubling) {
+    const heard = d.names.map(n => cast.find(n)).filter(h => h && !h.guess).map(h => h!.index)
+    const own = d.label === undefined ? undefined : cast.exact(d.label)
+    const next = { label: d.label, who: [...new Set([...heard, ...(own === undefined ? [] : [own])])] }
+    for (const g of groups.filter(g => g.who.some(w => next.who.includes(w)) && !(g.label && next.label && nameKey(g.label) !== nameKey(next.label)) || (!!g.label && !!next.label && nameKey(g.label) === nameKey(next.label)))) {
+      next.label = g.label ?? next.label
+      next.who = [...new Set([...g.who, ...next.who])]
+      groups.splice(groups.indexOf(g), 1)
+    }
+    groups.push(next)
+  }
+  const out: (string | undefined)[] = speakers.map(() => undefined)
+  // With no label to go by, a track is named after whoever the cast list puts first.
+  const listed = entries.map(e => cast.exact(e.name))
+  const place = (w: number) => (listed.includes(w) ? listed.indexOf(w) : listed.length)
+  for (const g of groups) if (g.who.length > 1) for (const w of g.who) out[w] ??= g.label ?? speakers[[...g.who].sort((a, b) => place(a) - place(b))[0]].name
   return out
 }
 

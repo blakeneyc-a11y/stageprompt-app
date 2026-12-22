@@ -1,5 +1,5 @@
 /** Checks a play file from outside. Nothing gets through that is not listed here. */
-import type { Attempt, CastVoice, Character, Item, LineProgress, Play, Scene, Seg, Settings, VoiceBrief } from '../core/types'
+import type { Attempt, Bio, CastVoice, Character, DirectorNote, Item, LineProgress, Play, Scene, Seg, Settings, VoiceBrief } from '../core/types'
 
 /** What the clips in a file were made with. Clips are only found again under the same settings. */
 export type MadeWith = Pick<Settings, 'voiceModel' | 'acting' | 'readDirections'>
@@ -63,6 +63,29 @@ function voice(v: unknown, where: string): CastVoice {
   }
 }
 
+function bio(v: unknown, where: string): Bio {
+  const b = obj(v, where), long = (x: unknown) => text(x, 10_000, where)
+  return {
+    background: long(b.background), wants: long(b.wants), ...maybe(b, 'journey', long),
+    others: list(b.others ?? [], LIMIT.characters, `relationships in ${where}`).map(x => { const o = obj(x, where); return { id: id(o.id, where), t: long(o.t) } }),
+    ...maybe(b, 'open', x => list(x, 50, `questions in ${where}`).map(long)),
+  }
+}
+
+/** A director's note is less precious than the script: one that makes no sense is left out. */
+function notes(v: unknown, cast: Set<string>, places: Set<string>): DirectorNote[] {
+  const seen = new Set<string>()
+  return (Array.isArray(v) ? v : []).slice(0, 5000).flatMap((x): DirectorNote[] => {
+    const n = (x && typeof x === 'object' ? x : {}) as Obj
+    if (typeof n.id !== 'string' || !n.id || n.id.length > 200 || seen.has(n.id) || typeof n.text !== 'string' || !n.text.trim()) return []
+    seen.add(n.id)
+    const at = (k: 'scene' | 'item') => (typeof n[k] === 'string' && places.has(n[k]) ? { [k]: n[k] } : {})
+    const who = Array.isArray(n.who) ? n.who.filter((w): w is string => typeof w === 'string' && cast.has(w)) : []
+    return [{ id: n.id, kind: n.kind === 'blocking' || n.kind === 'tech' ? n.kind : 'acting', text: n.text.slice(0, 5000), at: typeof n.at === 'number' && n.at >= 0 && n.at <= FAR ? n.at : 0,
+      ...at('scene'), ...at('item'), ...(who.length && { who }), ...(n.private === true && { private: true }), ...(n.done === true && { done: true }) }]
+  })
+}
+
 function character(v: unknown, i: number): Character {
   const where = `character ${i + 1}`, c = obj(v, where)
   return {
@@ -73,6 +96,11 @@ function character(v: unknown, i: number): Character {
     brief: brief(c.brief, where),
     ...maybe(c, 'voice', x => voice(x, where)),
     colour: Math.floor(num(c.colour, 0, 10_000, `the colour of ${where}`)),
+    ...maybe(c, 'look', x => {
+      const l = obj(x, `the look of ${where}`), known = <T extends string>(k: string, ok: readonly T[]) => (ok.includes(l[k] as T) ? { [k]: l[k] } : {})
+      return { ...known('mouth', ['female', 'male', 'child']), ...known('hair', ['none', 'moustache', 'goatee', 'beard']), ...known('teeth', ['even', 'gap', 'fangs', 'gold']) }
+    }),
+    ...maybe(c, 'bio', x => bio(x, `the notes on ${where}`)),
     ...maybe(c, 'track', x => text(x, 300, `the actor playing ${where}`)),
   }
 }
@@ -111,11 +139,16 @@ export function cleanPlay(v: unknown): Play {
       title: text(s.title, 500, `the title of ${where}`),
       ...maybe(s, 'summary', x => text(x, 5000, `the summary of ${where}`)),
       ...maybe(s, 'proposed', x => x === true),
+      ...maybe(s, 'views', x => Object.fromEntries(Object.entries(obj(x, `the views of ${where}`)).filter(([k]) => cast.has(k)).map(([k, y]) => {
+        const o = obj(y, `a view of ${where}`)
+        return [k, { t: text(o.t, 5000, `a view of ${where}`), ...maybe(o, 'want', w => text(w, 2000, `a view of ${where}`)) }]
+      }))),
       items: items.map((it, k) => item(it, `line ${k + 1} of ${where}`, cast)),
     }
   })
   unique(scenes.map(s => s.id), 'scenes')
   unique(scenes.flatMap(s => s.items.map(i => i.id)), 'lines')
+  const directed = notes(p.notes, cast, new Set(scenes.flatMap(s => [s.id, ...s.items.map(i => i.id)])))
   const narrator = obj(p.narrator, 'the narrator')
   // One name, not a list, in files made before parts could be doubled.
   const mine = [...new Set([p.me].flat().filter((x): x is string => typeof x === 'string' && cast.has(x)))]
@@ -123,9 +156,11 @@ export function cleanPlay(v: unknown): Play {
     id: id(p.id, 'the id of the play'),
     title: text(p.title, 500, 'the title'),
     ...maybe(p, 'author', x => text(x, 500, 'the author')),
-    characters, scenes,
+    characters: characters.map(c => (c.bio ? { ...c, bio: { ...c.bio, others: c.bio.others.filter(o => cast.has(o.id)) } } : c)), scenes,
     narrator: { brief: brief(narrator.brief, 'the narrator'), ...maybe(narrator, 'voice', x => voice(x, 'the narrator')) },
     ...(mine.length && { me: mine }),
+    ...(p.view === 'director' && { view: 'director' as const }),
+    ...(directed.length && { notes: directed }),
     ...maybe(p, 'source', x => {
       const s = obj(x, 'the source')
       return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }
@@ -162,7 +197,7 @@ function cleanMadeWith(v: unknown): MadeWith | undefined {
 
 export function cleanFile(v: unknown): PlayFile {
   const f = (v && typeof v === 'object' ? v : {}) as Obj
-  if (f.format !== 'offbook-play') bad('This is not an OffBook play file. Choose a file you exported from this app, ending in .play.json or .play.zip.')
+  if (f.format !== 'offbook-play') bad('This is not an OffBook play file. Choose a file you exported from this app, ending in .offbook or .play.json.')
   if (f.version !== 1) bad('This play file was made by a newer version of the app. Reload the app to update it, then try again.')
   const play = cleanPlay(f.play), madeWith = cleanMadeWith(f.madeWith)
   return { format: 'offbook-play', version: 1, play, progress: cleanProgress(f.progress, play), ...(madeWith && { madeWith }) }

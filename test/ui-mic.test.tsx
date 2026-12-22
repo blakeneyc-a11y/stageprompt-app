@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { addPlay, maybe, open, page, pause, press, say, see, until, wipe } from './ui-helpers'
+import { addPlay, maybe, nameOf, open, page, pause, press, say, see, until, wipe } from './ui-helpers'
 import { getBooking } from '../src/ui/theatre'
 
 /** A browser with its own recogniser. `next` is what the actor says each time it listens. */
@@ -40,6 +40,16 @@ it('offers typing when the microphone is refused, and the run goes on', async ()
   await press('Leave the scene')
   await see(/3 lines of yours/)
   expect(getBooking()).toBeUndefined()
+  // It doesn't ask again, until they say otherwise in Settings.
+  asked = 0
+  await press(/^(Start the scene|Start over)$/)
+  await until(() => document.querySelector('.typing input'))
+  expect(asked).toBe(0)
+  await open('#/settings')
+  const listening = () => [...document.querySelectorAll('[aria-label="How your lines are heard"] [aria-checked=true]')].map(nameOf).join()
+  expect(listening()).toBe('I’ll type')
+  await press('Automatic')
+  expect(listening()).toBe('Automatic')
 })
 it('listens, moves on, and lets go of the microphone on leaving', async () => {
   await addPlay()

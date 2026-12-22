@@ -1,5 +1,6 @@
 export { ScriptError, type ScriptErrorCode } from './errors'
 export { MAX_BYTES, openSource, pageCount, splitPdf, type ScriptInput, type Source } from './files'
 export { actingFits, directPlay, estimateDirecting, withNotes, withoutNotes, type DirectOptions, type DirectProgress, type Notes } from './direct'
+export { estimateStudy, studyPlay, withStudy, withoutStudy, type StudyOptions, type StudyPart, type StudyProgress } from './study'
 export { estimateCost, readScript, type ReadOptions, type ReadProgress, type SavedRead } from './claude'
 export { quickRead } from './quick'

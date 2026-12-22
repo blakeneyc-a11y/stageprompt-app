@@ -1,19 +1,25 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { asStaged, countWords, myLines, pickCues, sceneStats, speeches, status } from '../core/practice'
 import { isLine, isMine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
+import { MyPart, myViews } from './bio'
 import { myParts, named, Tile, Who } from './cast'
+import { Notes, RunSheet, WhosHere } from './director'
 import { gel, PLAIN } from './gels'
-import { go, playPath, plural, usePlay, type Loaded } from './hooks'
+import { go, playPath, plural, useKeepScroll, usePlay, type Loaded } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet } from './kit'
 import { overall } from './library'
 import { lipsFor, Mouth } from './mouth'
-import { lastScene, StartDrill } from './scene'
+import { lastRun, lastScene, StartDrill, useStart } from './scene'
 import { ShareSheet } from './share'
 import { actingFits } from '../importer/direct'
-import { Cast, useCasting, useHear } from './voices'
+import { Cast, useBeingCast, useCasting, useHear } from './voices'
 import { ItemText } from './words'
 
-const TABS = [['sections', 'Sections'], ['speeches', 'Speeches'], ['cast', 'Voices'], ['script', 'Script']] as const
+const ACTING = [['sections', 'Sections'], ['part', ''], ['speeches', 'Speeches'], ['cast', 'Cast'], ['script', 'Script']] as const
+const DIRECTING = [['sections', 'Running order'], ['here', 'Who’s here'], ['notes', 'Notes'], ['cast', 'Cast'], ['script', 'Script']] as const
+/** Playing someone, or directing. The part is kept while directing, to go back to. */
+const asActor = (me: string[]) => (p: Play): Play => ({ ...p, me, view: undefined })
+const asDirector = (p: Play): Play => ({ ...p, view: 'director' })
 
 export function PlayPage({ id, tab }: { id: string; tab: string }) {
   const { data, update } = usePlay(id)
@@ -22,39 +28,58 @@ export function PlayPage({ id, tab }: { id: string; tab: string }) {
   const [share, setShare] = useState(false)
   if (data === undefined) return <div className="page"><p className="muted">Opening…</p></div>
   if (!data) return <Gone />
-  const { play, progress } = data
-  const parts = myParts(play), me = parts[0]
-  if (!me) return (
+  const { progress } = data, directing = data.play.view === 'director'
+  // A director has no lines, so nothing below should treat any as theirs.
+  const play = directing ? { ...data.play, me: undefined } : data.play
+  const parts = myParts(play), me = parts[0], TABS = directing ? DIRECTING : ACTING
+  if (!me && !directing) return (
     <div className="page narrow"><header className="top"><IconBtn icon="back" label="Back" onClick={() => go('')} /><h1>Who are you playing?</h1></header>
-      <Who play={play} warnings={[]} onPick={me => void update(p => ({ ...p, me }))} /></div>
+      <Who play={play} warnings={[]} onPick={me => void update(asActor(me))} onDirect={() => void update(asDirector)} /></div>
   )
   const t = overall(play, progress)
-  const at = asStaged(play).scenes.find(s => s.id === lastScene(play.id))
   const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
   return (
-    <div className="page" style={{ '--gel': gel(me.colour) } as CSSProperties}>
-      <div className="banner">
+    <div className="page" style={{ '--gel': gel(me?.colour ?? 0) } as CSSProperties}>
+      <div className={`banner ${TABS.slice(1).some(([k]) => k === tab) ? 'slim' : ''}`}>
         <header className="top"><IconBtn icon="back" label="All plays" onClick={() => go('')} /><span className="spacer" /><IconBtn icon="share" label="Share with the cast" onClick={() => setShare(true)} /><IconBtn icon="gear" label="Settings" onClick={() => go('settings')} /></header>
-        <div className="face"><Mouth lips={lipsFor(me)} colour={me.colour} open={.55} /></div>
+        <div className="face">{me ? <Mouth lips={lipsFor(me)} colour={me.colour} open={.55} /> : <Mouth colour={0} open={.7} />}</div>
         <h1>{play.title}</h1>
-        <button type="button" className="part" onClick={() => setSwap(true)}>You’re playing <b>{named(parts.map(c => c.name))}</b></button>
-        <div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
-        {at && <a className="btn main carry" href={`#/${playPath(id, `scene/${encodeURIComponent(at.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{at.title}”</span></a>}
+        <button type="button" className="part" onClick={() => setSwap(true)}>{directing ? <b>You’re directing</b> : <>You’re playing <b>{named(parts.map(c => c.name))}</b></>}</button>
+        <div className="sofar">
+          {!directing && <><div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
+          <details className="solid"><summary>What’s solid?</summary><p>{SOLID}</p></details></>}
+          <BackTo play={play} progress={progress} />
+        </div>
       </div>
       <nav className="tabs" aria-label="Play">
-        {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
+        {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name || (parts.length > 1 ? 'My parts' : parts[0].name)}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
       </nav>
       {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
       {casting.problem && tab !== 'cast' && <Note kind="warn">{casting.problem}</Note>}
-      {tab === 'speeches' ? <Speeches {...data} /> : tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script {...data} update={update} /> : <Sections {...data} />}
-      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={me => { void update(p => ({ ...p, me })); setSwap(false) }} /></Sheet>}
+      {tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script play={play} progress={progress} update={update} />
+        : directing ? (tab === 'here' ? <WhosHere play={play} /> : tab === 'notes' ? <Notes play={play} update={update} /> : <RunSheet play={play} />)
+        : tab === 'speeches' ? <Speeches {...data} /> : tab === 'part' ? <MyPart play={play} update={update} /> : <Sections {...data} />}
+      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={me => { void update(asActor(me)); setSwap(false) }} onDirect={() => { void update(asDirector); setSwap(false) }} /></Sheet>}
       {share && <ShareSheet play={play} onClose={() => setShare(false)} />}
     </div>
   )
 }
+/** Must match recordAttempt and status in core/practice. */
+const SOLID = 'You’ve got the line right, or very nearly, two or three times, and at least once with no prompt and without all the words in front of you. Get it wrong or need a prompt, and it has to be earned back.'
+
+/** Straight back into the run they left, or to the section they were last in. */
+function BackTo({ play, progress }: Loaded) {
+  const staged = useMemo(() => asStaged(play), [play]), scene = staged.scenes.find(s => s.id === lastScene(play.id))
+  const { start, wait, sheet } = useStart(play.id), finding = useBeingCast(play.id)
+  if (!scene) return null
+  const run = lastRun(staged, scene, progress)
+  if (!run) return <a className="btn main carry" href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{scene.title}”</span></a>
+  return <><Btn kind="main" className="carry" disabled={wait || finding} onClick={() => void start(run)}><Icon name="play" size={18} /><span>Carry on with “{scene.title}”</span></Btn>{sheet}</>
+}
 export const Gone = () => <div className="page narrow"><h1>That play isn’t on this device</h1><p>If it’s on another one, save it there from the ⋯ menu and add the file here.</p><Btn kind="main" onClick={() => go('')}>Back to your plays</Btn></div>
 
 function Sections({ play, progress }: Loaded) {
+  useKeepScroll(`${play.id}/sections`)
   const staged = useMemo(() => asStaged(play), [play])
   const [all, setAll] = useState(false)
   const rows = staged.scenes.map(scene => ({ scene, t: sceneStats(scene, play.me, progress) }))
@@ -70,8 +95,8 @@ function Sections({ play, progress }: Loaded) {
   return (
     <section>
       {weak.length > 0 && (
-        <div className="due"><div><h2>{plural(weak.length, 'line')} to go over</h2><p>The ones you’ve missed, and some you haven’t said in a while.</p></div>
-          <StartDrill play={staged} lines={weak} title="Lines to go over" kind="main">Run them</StartDrill></div>
+        <div className="due"><div><h2>{plural(weak.length, 'line')} to go over</h2><p>{weak.length === 1 ? 'You missed it last time, or haven’t said it in a while.' : 'The ones you’ve missed, and some you haven’t said in a while.'}</p></div>
+          <StartDrill play={staged} lines={weak} title="Lines to go over" kind="main">{weak.length === 1 ? 'Run it' : 'Run them'}</StartDrill></div>
       )}
       <ol className="sections">
         {(all ? rows : mine).map(({ scene, t }) => {
@@ -81,7 +106,8 @@ function Sections({ play, progress }: Loaded) {
               {head && <h2 className="act">{head}</h2>}
               <a href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`} className={t.lines ? '' : 'off'}>
                 <h3>{scene.title}</h3>
-                {scene.summary && <p>{scene.summary}</p>}
+                {/* As my character sees it. */}
+                {(myViews(play, scene)[0]?.view.t ?? scene.summary) && <p>{myViews(play, scene)[0]?.view.t ?? scene.summary}</p>}
                 <div className="foot">
                   <span className="faces" aria-hidden="true">{[...new Set(scene.items.filter(isLine).flatMap(l => l.who))].sort((a, b) => Number(!!play.me?.includes(b)) - Number(!!play.me?.includes(a))).slice(0, 6).map(w => { const c = face(w); return c && <Tile key={w} c={c} /> })}</span>
                   {t.lines ? <span className="stat"><Bar pct={t.pct} label="Learned" /><b>{plural(t.lines, 'line')}</b></span> : <span className="muted small">You’re not in it</span>}
@@ -97,6 +123,7 @@ function Sections({ play, progress }: Loaded) {
 }
 
 function Speeches({ play, progress }: Loaded) {
+  useKeepScroll(`${play.id}/speeches`)
   const staged = useMemo(() => asStaged(play), [play])
   const list = speeches(staged).sort((a, b) => b.words - a.words)
   if (!list.length) return <p>You don’t have any speeches over 40 words. Everything of yours is under Sections.</p>
@@ -107,7 +134,7 @@ function Speeches({ play, progress }: Loaded) {
           <blockquote>{spoken(line)}</blockquote>
           <p className="muted small">{words} words, in “{scene.title}”{line.page ? `, page ${line.page}` : ''}. {status(progress.get(line.id)) === 'solid' ? 'Solid.' : ''}</p>
           <div className="row">
-            <StartDrill play={staged} lines={[{ scene, line }]} title="Build it up" mode="build" kind="main">Build it up</StartDrill>
+            <StartDrill play={staged} lines={[{ scene, line }]} title="Build it up" mode="build" kind="main" keep>Build it up</StartDrill>
             <StartDrill play={staged} lines={[{ scene, line }]} title="From memory">Try it from memory</StartDrill>
           </div>
         </li>
@@ -131,7 +158,7 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
     <section className="script">
       <div className="tools">
         <input type="search" placeholder="Find in the script" aria-label="Find in the script" value={find} onChange={e => setFind(e.target.value)} />
-        <Segmented label="Show" value={only} onChange={setOnly} options={[{ v: 'all', t: 'Everything' }, { v: 'mine', t: 'My lines' }, ...(flags ? [{ v: 'flags' as const, t: `To check (${flags})` }] : [])]} />
+        <Segmented label="Show" value={only} onChange={setOnly} options={[{ v: 'all', t: 'Everything' }, ...(play.me ? [{ v: 'mine' as const, t: 'My lines' }] : []), ...(flags ? [{ v: 'flags' as const, t: `To check (${flags})` }] : [])]} />
       </div>
       <p className="muted small">Tap any line to change it, cut it, or fix who says it. Handy when the director’s copy differs from this one.</p>
       {play.scenes.map(s => {
@@ -195,7 +222,7 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
     void hear(next)
   }
   const addAfter = () => {
-    const next = () => onAdd(who || play.me![0], item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
+    const next = () => onAdd(who || (play.me?.[0] ?? play.characters[0].id), item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
     // Whatever they had already changed here is kept.
     return untouched || !text.trim() ? next() : change(items => items.map(i => (i.id === item.id ? edited(i) : i)), next)
   }

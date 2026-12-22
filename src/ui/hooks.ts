@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { LineProgress, Play } from '../core/types'
 import { getPlay, getProgress, savePlay, audioKeys, getAudio, putAudio } from '../store/db'
 import { getKeys, getSettings, subscribe } from '../store/settings'
@@ -83,6 +83,16 @@ export const goBack = () => { if (moved) history.back(); else go('') }
 export function useRoute(): Route {
   const hash = useSyncExternalStore(f => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, () => location.hash)
   return useMemo(() => readRoute(hash), [hash])
+}
+/** Where a list had been scrolled to when a run was started from it, for when they come back. */
+const scrolled = new Map<string, number>()
+export function useKeepScroll(key: string) {
+  useLayoutEffect(() => {
+    const y = scrolled.get(key)
+    scrolled.delete(key)
+    if (y) scrollTo(0, y)
+    return () => { if (readRoute(location.hash).page === 'stage') scrolled.set(key, scrollY) }
+  }, [key])
 }
 export const playPath = (id: string, rest = '') => `play/${encodeURIComponent(id)}${rest ? `/${rest}` : ''}`
 

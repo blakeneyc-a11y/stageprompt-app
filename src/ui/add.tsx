@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { countWords } from '../core/practice'
 import type { Play } from '../core/types'
-import { importFile } from '../store/backup'
-import { keepStorage, savePlay } from '../store/db'
-import { Who } from './cast'
+import { importFile, isPlayFile } from '../store/backup'
+import { keepStorage, listPlays, savePlay } from '../store/db'
+import { myParts, named, Who } from './cast'
 import { go, playPath, plural, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note } from './kit'
 import { Mouth } from './mouth'
@@ -13,7 +13,8 @@ type Step =
   | { at: 'choose' }
   | { at: 'how'; input: ScriptInput; name: string; pages?: number; hasText: boolean; cost: number }
   | { at: 'reading'; message: string; fraction: number; spent?: number }
-  | { at: 'who'; play: Play; warnings: string[] }
+  | { at: 'who'; play: Play; warnings: string[]; /** Who the file was set up for. */ was?: string }
+  | { at: 'opened'; play: Play }
 
 // The reader is fetched the first time it's needed, which fails offline or just after the app has been updated.
 const importer = () => import('../importer').catch(() => { throw new Error('The script reader didn’t load. Check your connection, reload the page and try again.') })
@@ -38,12 +39,22 @@ export function Add() {
   async function take(file: File) {
     setProblem('')
     try {
-      if (/\.(json|zip|play)$/i.test(file.name)) {
+      // Mail and phones rename files, so what's inside decides. The names are for one that is damaged, to say so properly.
+      if (await isPlayFile(file) || /\.(offbook|json|zip|play)$/i.test(file.name)) {
         setStep({ at: 'reading', message: 'Opening your play', fraction: .5 })
-        const play = await importFile(file, { onProgress: (done, total) => { if (total > 40) setStep({ at: 'reading', message: 'Unpacking the voices', fraction: done / total }) } })
+        const before = new Set((await listPlays()).map(p => p.id))
+        let warned = false
+        const play = await importFile(file, {
+          onProgress: (done, total) => { if (total > 40) setStep({ at: 'reading', message: 'Unpacking the voices', fraction: done / total }) },
+          onWarning: w => { warned = true; setProblem(w) },
+        })
         void keepStorage()
+        // The part in a new arrival may be whoever sent it, so it's never taken for granted.
+        const fresh = !before.has(play.id), was = named(myParts(play).map(c => c.name))
+        if (fresh && play.me) { delete play.me; await savePlay(play) }
         if (!here.current) return
-        return play.me?.length ? go(playPath(play.id), true) : setStep({ at: 'who', play, warnings: [] })
+        if (fresh || !play.me?.length) return setStep({ at: 'who', play, warnings: [], was })
+        return warned ? setStep({ at: 'opened', play }) : go(playPath(play.id), true)
       }
       setStep({ at: 'reading', message: 'Opening the script', fraction: .05 })
       const { openSource, estimateCost } = await importer()
@@ -87,9 +98,29 @@ export function Add() {
     } finally { stop.current = undefined }
   }
 
+  // Whichever they can use now goes first.
+  type How = Extract<Step, { at: 'how' }>
+  const claude = (step: How) => (
+    <article>
+      <h2>Have Claude read it</h2>
+      <p>Claude Opus 5.6 goes through every page. It sorts lines from directions, works out what each character sounds like, and splits long acts into sections you can rehearse. Then it writes an acting note for each line, so the voices play the scene.{!step.hasText && ' Best for scans.'}</p>
+      <p className="muted">About ${step.cost.toFixed(2)} on your Anthropic account. Up to twice that when each scanned sheet holds two pages. A full play takes several minutes.</p>
+      {keys.anthropic ? <Btn kind="main" onClick={() => void read(step.input, 'claude')}>Read it with Claude</Btn> : <p><a href="#/settings" onClick={() => { parked = step }}>Add your Anthropic key</a> to use this.</p>}
+    </article>
+  )
+  const quick = (step: How) => (
+    <article>
+      <h2>Quick read</h2>
+      <p>Free and takes seconds, right here on your device. It goes by the layout of the page, so check it over before you learn from it.</p>
+      <p className="muted">{!step.hasText ? 'This looks like a scan with no text in it, so a quick read won’t work.' : 'Best for clean, typed scripts.'}</p>
+      <Btn kind={keys.anthropic ? 'plain' : 'main'} disabled={!step.hasText} onClick={() => void read(step.input, 'quick')}>Quick read</Btn>
+    </article>
+  )
+  const settle = (play: Play, as: Partial<Play>) => { savePlay({ ...play, ...as, updatedAt: Date.now() }).then(() => go(playPath(play.id), true), () => setProblem('That couldn’t be saved. This device may be out of room.')) }
+
   return (
     <div className="page narrow">
-      <header className="top"><IconBtn icon="back" label="Back" onClick={() => (step.at === 'how' ? setStep({ at: 'choose' }) : go(''))} /><h1>{step.at === 'who' ? 'Who are you playing?' : 'Add a script'}</h1></header>
+      <header className="top"><IconBtn icon="back" label="Back" onClick={() => (step.at === 'how' ? setStep({ at: 'choose' }) : go(''))} /><h1>{step.at === 'who' ? 'Who are you playing?' : step.at === 'opened' ? step.play.title : 'Add a script or play file'}</h1></header>
       {problem && <Note kind="warn">{problem}</Note>}
 
       {step.at === 'choose' && !pasting && (
@@ -101,7 +132,7 @@ export function Add() {
           </button>
           <input ref={picker} type="file" hidden aria-label="Script file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void take(f) }} />
           <Btn icon="type" onClick={() => setPasting(true)}>Paste text instead</Btn>
-          <p className="muted small">Scripts stay on this device. They’re only sent to Claude to be read, and lines to ElevenLabs to be voiced, using your own accounts.</p>
+          <p className="muted small">Your script is kept on this device. If you ask Claude to read it, it goes to Anthropic. If you add an ElevenLabs key, the lines go there to be voiced. Both run on your own accounts.</p>
         </>
       )}
       {step.at === 'choose' && pasting && (
@@ -114,20 +145,7 @@ export function Add() {
       {step.at === 'how' && (
         <>
           <p className="lead"><b>{step.name}</b>{step.pages ? `, ${plural(step.pages, 'page')}` : ''}</p>
-          <div className="choices">
-            <article>
-              <h2>Have Claude read it</h2>
-              <p>Claude Opus 5.6 goes through every page. It sorts lines from directions, works out what each character sounds like, and splits long acts into sections you can rehearse. Then it writes an acting note for each line, so the voices play the scene. Best for scans.</p>
-              <p className="muted">About ${step.cost.toFixed(2)} on your Anthropic account. Up to twice that when each scanned sheet holds two pages. A full play takes several minutes.</p>
-              {keys.anthropic ? <Btn kind="main" onClick={() => void read(step.input, 'claude')}>Read it with Claude</Btn> : <p><a href="#/settings" onClick={() => { parked = step }}>Add your Anthropic key</a> to use this.</p>}
-            </article>
-            <article>
-              <h2>Quick read</h2>
-              <p>Free and takes seconds, right here on your device. It goes by the layout of the page, so check it over before you learn from it.</p>
-              <p className="muted">{!step.hasText ? 'This looks like a scan with no text in it, so a quick read won’t work.' : 'Best for clean, typed scripts.'}</p>
-              <Btn kind={keys.anthropic ? 'plain' : 'main'} disabled={!step.hasText} onClick={() => void read(step.input, 'quick')}>Quick read</Btn>
-            </article>
-          </div>
+          <div className="choices">{!keys.anthropic && step.hasText ? <>{quick(step)}{claude(step)}</> : <>{claude(step)}{quick(step)}</>}</div>
         </>
       )}
 
@@ -141,7 +159,9 @@ export function Add() {
         </section>
       )}
 
-      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={ids => { savePlay({ ...step.play, me: ids, updatedAt: Date.now() }).then(() => go(playPath(step.play.id), true), () => setProblem('That couldn’t be saved. This device may be out of room.')) }} />}
+      {step.at === 'opened' && <div className="row"><Btn kind="main" onClick={() => go(playPath(step.play.id), true)}>Open the play</Btn></div>}
+      {step.at === 'who' && step.was && <p className="muted">This copy was set up for {step.was}. Pick your own part.</p>}
+      {step.at === 'who' && <Who play={step.play} warnings={step.warnings} onPick={me => settle(step.play, { me, view: undefined })} onDirect={() => settle(step.play, { view: 'director' })} />}
     </div>
   )
 }

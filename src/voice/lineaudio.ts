@@ -329,6 +329,8 @@ export type LineAudio = {
   saved(item: PlanItem): Promise<Blob | undefined>
   /** Quietly readies the next few clips. Never throws. */
   prefetch(items: PlanItem[], ahead?: number): Promise<void>
+  /** Forgets what was asked for by `ensure` and `prefetch` but not yet sent: the scene has moved on. */
+  abandon(): void
   buyAll(plan: PlanItem[], onProgress?: (p: BuyProgress) => void, signal?: AbortSignal): Promise<BuyResult>
 }
 
@@ -337,19 +339,21 @@ const HOPELESS = new Set(['bad-key', 'no-permission', 'out-of-credits', 'needs-p
 const asVoiceError = (e: unknown) => (e instanceof VoiceError ? e : new VoiceError('other', 'Something went wrong making that line. Try again.', { raw: String(e) }))
 
 export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioStore): LineAudio {
-  const busy = new Map<string, { blob: Promise<Blob>; urgency: { now: boolean } }>()
+  const busy = new Map<string, { blob: Promise<Blob>; urgency: { now: boolean }; waiting: AbortController; keep: boolean }>()
   /** Clips the device had no room to save: paid for, so kept while the page is open. */
   const unsaved = new Map<string, Blob>()
+  let full = false
 
   const cached = async (key: string) => unsaved.get(key) ?? (await store.getAudio(key).catch(() => undefined))
 
-  function get(item: PlanItem, now: boolean): Promise<Blob> {
+  function get(item: PlanItem, now: boolean, keep = false): Promise<Blob> {
     const running = busy.get(item.key)
     if (running) {
       if (now) running.urgency.now = true
+      if (keep) running.keep = true
       return running.blob
     }
-    const urgency = { now }
+    const urgency = { now }, waiting = new AbortController()
     const blob = (async () => {
       const have = await cached(item.key)
       if (have) return have
@@ -357,13 +361,16 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
       const made = await client.tts({
         voiceId: item.voice.voiceId, ownerId: item.voice.ownerId, voiceName: item.voice.name,
         text: item.text, model: item.model, settings: item.speech, seed: cyrb53(item.key, 3) % 4294967296,
-        previousText: item.previousText, nextText: item.nextText, urgency,
+        previousText: item.previousText, nextText: item.nextText, urgency, waiting: waiting.signal,
       })
-      try { await store.putAudio(item.key, made, { chars: item.chars, playId: item.playId }) } catch { unsaved.set(item.key, made) }
+      const kept = await store.putAudio(item.key, made, { chars: item.chars, playId: item.playId }).catch(() => false)
+      full = kept === false
+      if (full) unsaved.set(item.key, made)
       return made
     })()
-    busy.set(item.key, { blob, urgency })
-    const clear = () => { busy.delete(item.key) }
+    const entry = { blob, urgency, waiting, keep }
+    busy.set(item.key, entry)
+    const clear = () => { if (busy.get(item.key) === entry) busy.delete(item.key) }
     blob.then(clear, clear)
     return blob
   }
@@ -371,6 +378,7 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
   return {
     ensure: item => get(item, true),
     saved: item => cached(item.key),
+    abandon() { for (const [key, x] of [...busy]) if (!x.keep) { busy.delete(key); x.waiting.abort() } },
 
     async prefetch(items, ahead = 4) {
       const next = distinct(items.slice(0, ahead)).filter(i => i.voice)
@@ -392,9 +400,10 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
           const gone = goneVoices.get(item.voice?.voiceId ?? '')
           try {
             if (gone) throw gone
-            await get(item, false)
+            await get(item, false, true)
             result.bought++
             result.credits += creditsFor(item.chars, item.model)
+            if (full) { result.stopped ??= new VoiceError('other', 'This device is out of room, so no more voices can be kept. Free some space, then carry on.'); return }
           } catch (e) {
             const error = asVoiceError(e)
             if (HOPELESS.has(error.kind)) { result.stopped ??= error; return }

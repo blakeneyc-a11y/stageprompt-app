@@ -329,3 +329,52 @@ ASH`, 'THE MARGRAVE: Bring it.\n\nODILE: Bring what?\n\nQUILL: Sir.\n\nWOMAN 1: 
     expect(g('ash').gender).toBe('neutral')
   })
 })
+
+describe('parts played by one actor', () => {
+  const names = ['TESS', 'INSPECTOR', 'BAKER', 'NURSE']
+  const cast = async (list: string, speak = names) => {
+    const { play } = await read(`CHARACTERS\n\n${list}\n\nACT ONE\n\n${[...speak, ...speak, ...speak].map((n, i) => `${n}: This is line number ${i}.`).join('\n\n')}`)
+    expect(lines(play), list).toHaveLength(speak.length * 3)
+    return Object.fromEntries(play.characters.map(c => [c.name, [c.description, c.track]]))
+  }
+  const plain = { Tess: ['a widow', undefined], Nurse: ['her friend', undefined] }
+  const both = { ...plain, Inspector: ['a tired man', 'Inspector'], Baker: ['a cheerful one', 'Inspector'] }
+  const rows = (inspector = 'INSPECTOR, a tired man', baker = 'BAKER, a cheerful one', after = '') => `TESS, a widow\n${inspector}\n${baker}\nNURSE, her friend${after}`
+
+  test('two names on one line', async () => {
+    for (const line of ['INSPECTOR / BAKER', 'INSPECTOR/BAKER', 'INSPECTOR and BAKER, played by the same actor', 'INSPECTOR, BAKER: played by the same actor', 'INSPECTOR (doubles as BAKER)'])
+      expect(await cast(`TESS, a widow\n${line}\nNURSE, her friend`), line).toEqual({ ...plain, Inspector: [undefined, 'Inspector'], Baker: [undefined, 'Inspector'] })
+    expect(await cast('TESS, a widow\nINSPECTOR, a tired man / BAKER, a cheerful one\nNURSE, her friend')).toEqual(both)
+    expect(await cast('Tess, a widow\nInspector / Baker, fifties\nNurse, her friend')).toEqual({ ...plain, Inspector: ['fifties', 'Inspector'], Baker: ['fifties', 'Inspector'] })
+    expect(await cast('TESS: a widow\nINSPECTOR/BAKER: one man\nBAKER: a cheerful one\nNURSE: her friend')).toEqual({ ...plain, Inspector: ['one man', 'Inspector'], Baker: ['a cheerful one', 'Inspector'] })
+  })
+  test('a remark in or under a description', async () => {
+    for (const line of ['INSPECTOR, a tired man, also plays BAKER', 'INSPECTOR, a tired man\nalso plays BAKER', 'INSPECTOR, a tired man (doubles as BAKER)', 'INSPECTOR, a tired man\n(Doubles with BAKER.)', 'INSPECTOR, a tired man\nALSO PLAYS BAKER', 'INSPECTOR, a tired man, also BAKER'])
+      expect(await cast(rows(line)), line).toEqual(both)
+    expect(await cast(rows(undefined, 'BAKER, a cheerful one, played by the same actor'))).toEqual(both)
+    // Named after whoever is listed first, whichever way round the note puts it.
+    expect(await cast(rows(undefined, 'BAKER, a cheerful one (same actor as INSPECTOR)'))).toMatchObject({ Inspector: ['a tired man', 'Inspector'], Baker: ['a cheerful one', 'Inspector'] })
+  })
+  test('a note below the list belongs to nobody', async () => {
+    for (const note of ['The INSPECTOR and the BAKER are played by the same actor.', 'The Inspector and the\nBaker are played by the same actor.', 'One actor plays INSPECTOR and BAKER.', 'The actor playing INSPECTOR also plays BAKER.', 'Doubling: Inspector/Baker', 'DOUBLING\nINSPECTOR / BAKER'])
+      for (const gap of ['\n', '\n\n']) expect(await cast(rows(undefined, undefined, gap + note)), note).toEqual(both)
+  })
+  test('the script’s own label is the name of the track', async () => {
+    const four = { ...plain, Inspector: [undefined, 'Actor Four'], Baker: [undefined, 'Actor Four'] }
+    for (const line of ['ACTOR FOUR: INSPECTOR / BAKER', 'ACTOR FOUR – Inspector, the Baker, a Dog', 'Actor Four plays the Inspector and the Baker.', 'INSPECTOR / BAKER ..... ACTOR FOUR', 'INSPECTOR (Actor Four)\nBAKER (Actor Four)'])
+      expect(await cast(`TESS, a widow\n${line}\nNURSE, her friend`), line).toEqual(four)
+    expect(await cast('ACTOR ONE\n    Tess, a widow\nACTOR TWO\n    Inspector, a tired man\n    The Baker, a cheerful one\nACTOR THREE\n    Nurse, her friend')).toEqual({ ...both, Inspector: ['a tired man', 'Actor Two'], Baker: ['a cheerful one', 'Actor Two'] })
+    expect(await cast('TESS, a widow\nWOMAN 2: Inspector / the Baker\nNURSE, her friend', [...names, 'WOMAN 2'])).toMatchObject({ Tess: ['a widow', undefined], Inspector: [undefined, 'Woman 2'], Baker: [undefined, 'Woman 2'], 'Woman 2': [undefined, 'Woman 2'] })
+  })
+  test('other slashes and other playing mean nothing', async () => {
+    expect(await cast('TESS, a widow who plays the Violin (she/her)\nINSPECTOR, a tired man, 40/50\nBAKER, Black/Asian\nNURSE, her friend, also plays several neighbours')).toEqual({
+      Tess: ['a widow who plays the Violin (she/her)', undefined], Inspector: ['a tired man, 40/50', undefined], Baker: ['Black/Asian', undefined], Nurse: ['her friend, also plays several neighbours', undefined] })
+    expect(await cast('ACTOR ONE\nACTOR TWO\nTESS, a widow', ['ACTOR ONE', 'ACTOR TWO', 'TESS'])).toEqual({ 'Actor One': [undefined, undefined], 'Actor Two': [undefined, undefined], Tess: ['a widow', undefined] })
+  })
+  test('a wall of capitals doesn’t hold it up', async () => {
+    const wall = Array.from({ length: 60 }, () => '(THE JUDGE AND THE CLERK OF THE COURT AND A DOG, AND THE CAT').join('\n')
+    const from = performance.now()
+    await cast(`TESS, a widow\nINSPECTOR, a tired man\nBAKER, his friend. ${wall}\nNURSE, her friend`)
+    expect(performance.now() - from).toBeLessThan(3000)
+  })
+})

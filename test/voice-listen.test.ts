@@ -50,7 +50,7 @@ describe('EndOfLine', () => {
   it.each([[-58], [-40], [-34]])('copes with one word in a room at %i dB', room => {
     const { state, at } = run(new EndOfLine(1, 1200), trace([{ quiet: 1500 }, { say: 280 }, { quiet: 6000 }], { room, voice: -14 }))
     expect(state).toBe('done')
-    expect(at).toBeGreaterThan(2700)
+    expect(at).toBeGreaterThan(2500)
     expect(at).toBeLessThan(3500)
   })
   it('catches a word said the instant it starts listening', () => {
@@ -81,6 +81,10 @@ describe('EndOfLine', () => {
     expect(state).toBe('done')
     expect(at).toBeGreaterThan(1000 + total - 1200)
     expect(at).toBeLessThan(1000 + total + 1500)
+  })
+  it('does not cut off a slow speaker who stops to think', () => {
+    const { at } = run(new EndOfLine(30, 1400), trace([{ quiet: 500 }, { say: 8400 }, { quiet: 1300 }, { say: 8300 }, { quiet: 5000 }]))
+    expect(at).toBeGreaterThan(18_500)
   })
   it('hears a quiet speaker', () => {
     expect(run(new EndOfLine(8, 1200), trace([{ quiet: 800 }, { say: 3000 }, { quiet: 4000 }], { room: -65, voice: -40 })).state).toBe('done')

@@ -8,11 +8,20 @@ import { estimate, planScene, type PlanItem } from '../voice/lineaudio'
 import { keysFor } from '../voice/lineaudio'
 import { plural, useKeys, useSettings } from './hooks'
 import { Bar, Btn, Note, Sheet } from './kit'
-import { saveFile } from './library'
+import { saveFile, willShare } from './library'
 import { Ready } from './scene'
 
 export const appLink = () => `${location.origin}/`
-const words = (title: string) => `I’m using this to learn lines for ${title}. Open ${appLink()} on your phone, tap “Add a script”, choose the file I’ve sent you, then pick your part.`
+const words = (title: string) => `I’m using OffBook to learn lines for ${title}. I’m sending you a file with the script and everyone’s voices in it.
+
+1. Save the file to your phone.
+iPhone: open it, tap Share, then Save to Files.
+Android: tap Download.
+
+2. Open ${appLink()} in Safari or Chrome.
+
+3. Tap “Add a script or play file”, choose the file, and pick your part.`
+const HEAVY = 20e6
 
 export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void }) {
   const settings = useSettings(), keys = useKeys()
@@ -21,12 +30,13 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
   const [pack, setPack] = useState<number>()
   const [ready, setReady] = useState<{ name: string; blob: Blob }>()
   const [said, setSaid] = useState('')
+  const [sent, setSent] = useState<Awaited<ReturnType<typeof saveFile>>>()
   const [problem, setProblem] = useState('')
   const plan: PlanItem[] = useMemo(() => planScene(items, staged, settings, { includeMe: true }), [items, staged, settings])
   const count = () => { audioKeys().then(have => setMissing(estimate(plan, have).toBuy), () => {}) }
   useEffect(count, [plan])
   const make = async () => {
-    setProblem(''); setReady(undefined); setPack(0)
+    setProblem(''); setReady(undefined); setSent(undefined); setPack(0)
     try {
       const f = await exportPlay(play.id, { forCast: true, keys: keysFor(play, settings), onProgress: (done, total) => setPack(100 * done / Math.max(1, total)) })
       setReady(f)
@@ -53,12 +63,15 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
       <h3>2. Send the file</h3>
       {!ready && <div className="row"><Btn kind="main" icon="share" disabled={pack !== undefined} onClick={() => void make()}>{pack !== undefined ? 'Packing it up…' : 'Make the cast’s file'}</Btn></div>}
       {pack !== undefined && <Bar pct={pack} label="Packing the file" />}
-      {ready && <div className="row"><Btn kind="main" icon="share" onClick={() => { void saveFile(ready.name, ready.blob) }}>Send it ({Math.max(1, Math.round(ready.blob.size / 1e6))} MB)</Btn></div>}
+      {ready && <div className="row"><Btn kind="main" icon="share" onClick={() => { void saveFile(ready.name, ready.blob).then(setSent) }}>{willShare(ready.name, ready.blob) ? 'Send it' : 'Save the file'} ({Math.max(1, Math.round(ready.blob.size / 1e6))} MB)</Btn></div>}
+      {sent === 'downloaded' && <Note kind="good">Saved to your downloads. Attach it to a message.</Note>}
+      {ready && ready.blob.size > HEAVY && <p>Too big for most email. WhatsApp, AirDrop or a Drive link will take it.</p>}
       {problem && <Note kind="warn">{problem}</Note>}
+      {play.notes?.some(n => !n.private && !n.done) && <p>Your notes for the actors go with it, apart from the ones you’re keeping to yourself. Each actor sees their own.</p>}
       <p className="muted small">It holds the whole script, so keep it within the company.</p>
       <h3>3. Tell them what to do with it</h3>
       <div className="row"><Btn onClick={() => void invite()}>Send the instructions</Btn></div>
-      {said && <Note>{said}</Note>}
+      {said && <Note><p className="asis">{said}</p></Note>}
     </Sheet>
   )
 }

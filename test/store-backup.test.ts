@@ -3,7 +3,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { recordAttempt } from '../src/core/practice'
 import type { Attempt, CastVoice, LineItem, LineProgress, Play } from '../src/core/types'
-import { exportPlay, importFile } from '../src/store/backup'
+import { exportPlay, importFile, mergePlays } from '../src/store/backup'
 import { audioKeys, clearAudio, deletePlay, getStoredAudio, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
 import { getSettings, setKeys, setSettings } from '../src/store/settings'
 import { DEFAULT_SETTINGS } from '../src/core/types'
@@ -31,7 +31,7 @@ describe('a round trip', () => {
     await savePlay(play()); await putAudio('v1|hello', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }), { chars: 5, playId: 'p1', at: 9 })
     await putAudio('other', new Blob(['no']), { chars: 1, playId: 'p2' })
     const out = await exportPlay('p1', { withAudio: true })
-    expect(out.name).toMatch(/\.play\.zip$/)
+    expect(out.name).toMatch(/\.offbook$/)
     await wipe()
     await importFile(out.blob)
     expect([...await audioKeys()]).toEqual(['v1|hello'])
@@ -61,7 +61,7 @@ describe('a copy for the cast', () => {
   }
   it('carries the wanted voices and their settings, and nothing about whoever made it', async () => {
     const out = await pack(play({ title: 'The Lamp' }))
-    expect(out.name).toBe('The Lamp for the cast.play.zip')
+    expect(out.name).toBe('The Lamp for the cast.offbook')
     const json = JSON.parse(strFromU8(unzipSync(new Uint8Array(await out.blob.arrayBuffer()))['play.json']))
     expect([json.play.me, json.progress, json.madeWith]).toEqual([undefined, [], made])
     const p = await importFile(out.blob)
@@ -189,5 +189,17 @@ describe('files that are not right', () => {
     await importFile(new Blob([zip as Uint8Array<ArrayBuffer>]))
     expect([...await audioKeys()]).toEqual(['good'])
     expect((await getStoredAudio('good'))!.blob.type).toBe('audio/mpeg')
+  })
+})
+
+describe('character notes', () => {
+  it('fill in whatever this device hasn’t got, even if its script is newer', () => {
+    const mine = play(), theirs = play(), c = theirs.characters[0]
+    mine.updatedAt = theirs.updatedAt + 1000
+    c.bio = { background: 'A keeper of lamps.', wants: 'Oil.', others: [] }
+    theirs.scenes[0].views = { [c.id]: { t: 'You climb the stairs.' } }
+    const got = mergePlays(mine, theirs)
+    expect(got.characters[0].bio?.wants).toBe('Oil.')
+    expect(got.scenes[0].views?.[c.id].t).toBe('You climb the stairs.')
   })
 })

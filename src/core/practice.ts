@@ -167,13 +167,15 @@ export function sceneStats(scene: Scene, me: string[] | undefined, progress: Map
 /**
  * What to play before asking for a line: the last thing someone else says, plus the line before it when that cue is
  * too short to place ("Yes."). When my own line comes straight before, it is included last, or the cue would lead to the wrong line.
+ * With `play`, the first line of a section is cued by the end of the one before, as it is on the night.
  */
-export function cueFor(scene: Scene, lineId: string, me?: string[]): Item[] {
+export function cueFor(scene: Scene, lineId: string, me?: string[], play?: Play): Item[] {
   const at = scene.items.findIndex(i => i.id === lineId)
   const target = scene.items[at]
   if (!target || !isLine(target)) return []
   const before = scene.items.slice(0, at)
-  const lines = before.filter(isLine).filter(l => spoken(l))
+  let lines = before.filter(isLine).filter(l => spoken(l))
+  if (!lines.length && play) lines = leadIn(play, scene)
   const last = lines[lines.length - 1]
   if (!last) {
     const dir = before.filter(i => !isLine(i)).pop()
@@ -182,6 +184,12 @@ export function cueFor(scene: Scene, lineId: string, me?: string[]): Item[] {
   const own = last.who.every(w => me ? me.includes(w) : target.who.includes(w))
   const wantsTwo = own || countWords(spoken(last)) <= 3
   return wantsTwo ? lines.slice(-2) : [last]
+}
+
+/** Everything said in the section before this one. An act break is an interval, so nothing carries over it. */
+export function leadIn(play: Play, scene: Scene): LineItem[] {
+  const prev = play.scenes[play.scenes.findIndex(s => s.id === scene.id) - 1]
+  return prev && prev.act === scene.act ? prev.items.filter(isLine).filter(l => spoken(l)) : []
 }
 
 /** The play as this production does it: cut lines gone. Everything but the script page works from this. */

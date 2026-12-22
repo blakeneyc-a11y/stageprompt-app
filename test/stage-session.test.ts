@@ -138,3 +138,55 @@ it('prompts with a few words, never the lot', () => {
   expect(opening('What?')).toBe('What?')
   expect(opening('I never sold the horse.').split(' ').length).toBeLessThan(5)
 })
+
+describe('cues, parts and places', () => {
+  const two = (first: Scene['items'], second: Scene['items'], replies: string[], cfg: Partial<Config> = {}, act = 'One') => {
+    const r = make(second), before: Scene = { id: 'before', act: 'One', title: 'Before', items: first }
+    r.scene.act = act
+    return rig(second, replies, { play: { ...r.play, scenes: [before, r.scene] }, scene: r.scene, ...cfg })
+  }
+  it('leads into a scene that opens on me with the end of the one before', async () => {
+    const r = two([L('ada', 'Here he comes.')], [L('ned', 'Morning, all.')], ['Morning all'])
+    r.s.start(); await done(r)
+    expect(r.log).toEqual(['Here he comes.', '<Morning all>'])
+  })
+  it('does the same in cues, but not across an interval', async () => {
+    const mine = L('ned', 'Morning, all.'), run = (act: string) => {
+      const items = [mine], r = make(items); r.scene.act = act
+      return rig(items, ['Morning all'], { play: { ...r.play, scenes: [{ id: 'before', act: 'One', title: 'B', items: [L('ada', 'Here he comes.')] }, r.scene] }, scene: r.scene, mode: 'cues', lines: [{ scene: r.scene, line: mine }] })
+    }
+    const same = run('One'); same.s.start(); await done(same)
+    expect(same.log[0]).toBe('Here he comes.')
+    const later = run('Two'); later.s.start(); await done(later)
+    expect(later.log).toEqual(['<Morning all>'])
+  })
+  it('keeps two parts of mine apart when they talk to each other', async () => {
+    const items = [L('ned', 'Who goes there?'), L('ada', 'Only me, sir.')], { play } = make(items)
+    const r = rig(items, ['Who goes there', 'Only me sir'], { play: { ...play, me: ['ned', 'ada'] } })
+    r.s.start(); await done(r)
+    expect(r.attempts.map(a => a.score)).toEqual([100, 100])
+  })
+  it('waits for a tap on lines said in the room, and marks nothing', async () => {
+    const r = rig([L('ned', 'Who goes there?'), L('ada', 'Only me.')], [], { live: true })
+    r.s.start(); await r.until(() => r.s.view().phase === 'yours')
+    expect(r.log).toEqual([])
+    r.s.done(); await done(r)
+    expect(r.log).toEqual(['Only me.'])
+    expect(r.s.view().results).toEqual([])
+  })
+  it('skips to the cue for my next line, and can stop early', async () => {
+    const r = rig([L('ada', 'One.'), L('ada', 'Two.'), L('ada', 'Three.'), L('ned', 'Four, I think.'), L('ada', 'Five.')], ['Four I think'])
+    r.s.start(); r.s.skipToMine()
+    await r.until(() => r.attempts.length > 0)
+    expect(r.log).toContain('Three.'); expect(r.log).not.toContain('Two.')
+    expect(r.s.view().moreOfMine).toBe(false)
+    r.s.finish(); await done(r)
+    expect(r.s.view().results).toHaveLength(1)
+  })
+  it('picks a speech up at the step they left', async () => {
+    const line = L('ned', 'The boats came in early, and nobody was there to meet them but the dog and me.'), { scene } = make([line])
+    const r = rig([line], [], { mode: 'build', lines: [{ scene, line }], step: 2 })
+    r.s.start(); await r.until(() => r.s.view().phase === 'yours')
+    expect(r.s.view().step?.at).toBe(2)
+  })
+})

@@ -3,7 +3,7 @@
  * No React and no browser APIs here; sound, microphone and clock are handed in, so whole scenes can be tested.
  */
 import { grade, type Grade } from '../core/grade'
-import { chunkSpeech, countWords, cueFor } from '../core/practice'
+import { chunkSpeech, countWords, cueFor, leadIn } from '../core/practice'
 import { isLine, isMine, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
 import type { Listener } from '../voice/listen'
 import { planScene, type LineAudio, type PlanItem } from '../voice/lineaudio'
@@ -29,6 +29,8 @@ export type View = {
   given?: { text: string; mid?: boolean }
   at: number
   total: number
+  /** Whether I have anything still to say after this. */
+  moreOfMine: boolean
   /** Where Build has got to within a speech. */
   step?: { at: number; total: number; label: string }
   partial: string
@@ -42,7 +44,7 @@ export type View = {
 export type Deps = {
   player: Pick<Player, 'play' | 'speak' | 'stop' | 'pause' | 'resume'>
   /** Absent: the device's own voices are used. */
-  audio?: Pick<LineAudio, 'ensure' | 'prefetch'> & Partial<Pick<LineAudio, 'saved'>>
+  audio?: Pick<LineAudio, 'ensure' | 'prefetch'> & Partial<Pick<LineAudio, 'saved'>> & { /** Forget requests not sent yet: they were for lines gone by. */ abandon?(): void }
   /** Absent when lines are typed. */
   listener?: Pick<Listener, 'start' | 'finish' | 'cancel'>
   sleep?: (ms: number) => Promise<void>
@@ -58,6 +60,10 @@ export type Config = {
   lines?: { scene: Scene; line: LineItem }[]
   /** Start a scene part-way through. */
   from?: number
+  /** 'build' only: the step to pick up at. */
+  step?: number
+  /** `play.me` are the characters whose actors are in the room. The app speaks everyone else, and waits for a tap on theirs. Nothing is marked. */
+  live?: boolean
   /** Wait for the actor to fix a slip before going on. */
   stopOnSlip?: boolean
   /** 'listen' only: leave a silence where my lines go, instead of reading them. */
@@ -76,6 +82,10 @@ export type Session = {
   resume(): void
   next(): void
   back(): void
+  /** On to my next line, from the cue for it. */
+  skipToMine(): void
+  /** Stop here and see the marks so far. */
+  finish(): void
   /** "I've finished." */
   done(): void
   /** "Line!" */
@@ -127,13 +137,17 @@ export function createSession(cfg: Config, deps: Deps): Session {
   const { settings } = cfg
   const drill = mode === 'cues' || mode === 'build'
   const items = cfg.scene.items
+  /** Two speeches of mine with only a beat between are one turn. */
+  const wholeTurns = !drill && mode !== 'listen' && !cfg.live && !settings.readDirections
   const queue = [...(cfg.lines ?? [])]
   const tries = new Map<string, number>()
 
   let help: Help = mode === 'offbook' ? 'hidden' : cfg.help
   let run = 0
   let at = cfg.from ?? 0
-  let stepAt = 0
+  let stepAt = Math.max(0, cfg.step ?? 0)
+  /** The end of the last section has been played, to lead into a scene that opens on me. */
+  let ledIn = false
   /** Set once making new clips is hopeless. Ones already on the device still play. */
   let savedOnly = false
   /** Shut while paused part-way through something. Whatever comes next waits here. */
@@ -146,10 +160,12 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let hearing = 0
   let answer: ((how: 'again' | 'next') => void) | undefined
   let typedLine: ((t: string) => void) | undefined
+  let tapped: (() => void) | undefined
   const watchers = new Set<() => void>(), ears = new Set<(n: number) => void>()
-  let view: View = { phase: 'ready', reveal: 0, at: 0, total: drill ? queue.length : items.length, partial: '', results: [], item: drill ? queue[0]?.line : items[at] }
+  let view: View = { phase: 'ready', reveal: 0, at: 0, total: drill ? queue.length : items.length, partial: '', results: [], moreOfMine: true, item: drill ? queue[0]?.line : items[at] }
 
-  const set = (v: Partial<View>) => { view = { ...view, ...v }; for (const f of [...watchers]) f() }
+  const more = (i: number) => drill ? i < queue.length - 1 : items.slice((wholeTurns && items[i] && mine(items[i]) ? turnFrom(i).end : i) + 1).some(mine)
+  const set = (v: Partial<View>) => { view = { ...view, ...v, ...(v.at !== undefined && { moreOfMine: more(v.at) }) }; for (const f of [...watchers]) f() }
   const level = (n: number) => { for (const f of [...ears]) f(n) }
   const mine = (i: Item): i is LineItem => isMine(i, me) && !!spoken(i)
 
@@ -160,7 +176,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
     silences = 0
     answer = undefined
     typedLine = undefined
+    tapped = undefined
     openGate()
+    deps.audio?.abandon?.()
     deps.player.stop()
     deps.listener?.cancel()
     level(0)
@@ -196,9 +214,11 @@ export function createSession(cfg: Config, deps: Deps): Session {
       } catch (e) {
         still()
         const kind = (e as { kind?: string }).kind
-        // A bad key or no credits won't mend itself mid-scene, so stop asking and keep the scene going.
-        if (kind && ['bad-key', 'no-permission', 'out-of-credits', 'needs-paid-plan', 'network'].includes(kind)) savedOnly = true
-        set({ notice: `${(e as Error).message} Using this device’s own voice for now.` })
+        // A bad key or no credits won't mend itself mid-scene, so stop asking and keep the scene going. A lost connection often does.
+        if (kind && ['bad-key', 'no-permission', 'out-of-credits', 'needs-paid-plan'].includes(kind)) savedOnly = true
+        blob = await deps.audio.saved?.(p).catch(() => undefined)
+        still()
+        if (!blob) set({ notice: `${(e as Error).message} Using this device’s own voice for now.` })
       } finally { clearTimeout(slow) }
     }
     await ready()
@@ -271,6 +291,13 @@ export function createSession(cfg: Config, deps: Deps): Session {
 
   async function scene(r: number, prompted = false) {
     let nudged = false, keep = false
+    const lead = prompted ? undefined : leadingLine()
+    if (lead) {
+      set({ item: lead, before: undefined, at, reveal: 0, partial: '', target: undefined, cue: true, phase: 'playing' })
+      readyAhead(at)
+      await perform(lead, r, true)
+      ledIn = true
+    }
     for (; at < items.length; at++) {
       const item = items[at]
       if (!prompted) set({ item, before: lineBefore(items, at), at, reveal: keep ? view.reveal : 0, partial: '', target: undefined, cue: false })
@@ -291,6 +318,14 @@ export function createSession(cfg: Config, deps: Deps): Session {
         set({ phase: 'playing' })
         if (cfg.gap) await rest(1000 * countWords(spoken(item)) / PACE / settings.speed + 500, r)
         else await perform(item, r, true)
+        continue
+      }
+
+      if (cfg.live) {
+        set({ phase: 'yours', target: undefined })
+        readyAhead(at + 1)
+        await new Promise<void>(ok => { tapped = ok })
+        check(r)
         continue
       }
 
@@ -359,9 +394,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       nudged = false
       at = end
     }
-    // Let the last line's marks arrive before showing the summary.
-    for (let n = 0; n < 60 && pending; n++) { set({ phase: 'checking' }); await sleep(150); check(r) }
-    set({ phase: 'finished', at: items.length })
+    await close(r)
 
     /** First silence: show how it starts. Second: they've probably walked away. */
     function nudge(text: string): boolean {
@@ -372,14 +405,26 @@ export function createSession(cfg: Config, deps: Deps): Session {
     }
   }
 
+  /** Lets the last line's marks arrive before showing the summary. */
+  async function close(r: number) {
+    for (let n = 0; n < 60 && pending; n++) { set({ phase: 'checking' }); await sleep(150); check(r) }
+    set({ phase: 'finished', at: drill ? queue.length : items.length })
+  }
+  /** When a scene opens on my line, the line that comes before it on the night: the end of the last section. */
+  function leadingLine(): LineItem | undefined {
+    if (at || ledIn || cfg.live || mode === 'listen') return
+    const first = items.find(i => isLine(i) && !!spoken(i))
+    return first && mine(first) ? leadIn(play, cfg.scene).at(-1) : undefined
+  }
+
   // ---- one line at a time ----
 
   async function cues(r: number, skipCue = false, prompted = false) {
     for (; at < queue.length; at++) {
       const { scene: from, line } = queue[at], text = spoken(line)
-      const cue = cueFor(from, line.id, me)
+      const cue = cueFor(from, line.id, me, play)
       if (!prompted) set({ item: line, before: cue.at(-1), at, total: queue.length, reveal: 0, partial: '' })
-      if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me).filter(isLine), true)
+      if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me, play).filter(isLine), true)
       if (!skipCue) for (const c of cue) {
         set({ phase: 'playing', item: c, before: undefined, cue: true })
         await (isLine(c) ? perform(c, r, true) : settings.readDirections ? perform(c, r) : rest(400, r))
@@ -411,7 +456,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
   async function build(r: number, told = false) {
     for (; at < queue.length; at++, stepAt = 0) {
       const { scene: from, line } = queue[at]
-      const steps = buildSteps(spoken(line)), cue = cueFor(from, line.id, me)
+      const steps = buildSteps(spoken(line))
+      stepAt = Math.min(stepAt, steps.length - 1)
+      const cue = cueFor(from, line.id, me, play)
       for (; stepAt < steps.length; stepAt++) {
         const s = steps[stepAt], final = stepAt === steps.length - 1
         if (!told) {
@@ -438,20 +485,21 @@ export function createSession(cfg: Config, deps: Deps): Session {
     set({ phase: 'finished', at: queue.length })
   }
 
-  /** My speech at i, plus any more of mine that follow with nothing but unread directions between. */
+  const sameWho = (a: Item, b: Item) => isLine(a) && isLine(b) && a.who.join() === b.who.join()
+  /** My speech at i, plus any more by the same character with nothing but unread directions between. Someone playing two parts answers themselves. */
   function turnFrom(i: number): { lines: LineItem[]; end: number } {
     const lines = [items[i] as LineItem]
     let end = i
     for (let j = i + 1; j < items.length; j++) {
       const x = items[j]
-      if (mine(x)) { lines.push(x); end = j } else if (isLine(x)) break
+      if (mine(x) && sameWho(x, items[i])) { lines.push(x); end = j } else if (isLine(x)) break
     }
     return { lines, end }
   }
   /** Where the turn that i belongs to begins. */
   function turnStart(i: number): number {
     let start = i
-    for (let j = i - 1; j >= 0; j--) if (mine(items[j])) start = j; else if (isLine(items[j])) break
+    for (let j = i - 1; j >= 0; j--) if (mine(items[j]) && sameWho(items[j], items[i])) start = j; else if (isLine(items[j])) break
     return start
   }
   /** Splits what was heard between consecutive speeches, at whichever word makes both come out best. */
@@ -469,8 +517,6 @@ export function createSession(cfg: Config, deps: Deps): Session {
   }
 
   const main = (r: number) => mode === 'cues' ? cues(r) : mode === 'build' ? build(r) : scene(r)
-  /** Two speeches of mine with only a beat between are one turn. */
-  const wholeTurns = !drill && mode !== 'listen' && !settings.readDirections
   /** Ends the wait after feedback, along with any replay of the line: the microphone may be about to open. */
   const reply = (how: 'again' | 'next') => {
     if (!answer) return false
@@ -505,6 +551,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       set({ notice: undefined })
       if (view.phase === 'feedback' && reply('next')) return
       carry = { id: '', text: '' }
+      if (!drill && view.cue && leadingLine()) { ledIn = true; return launch(main) }
       if (mode === 'build') { stepAt++; const line = queue[at]; if (line && stepAt >= buildSteps(spoken(line.line)).length) { at++; stepAt = 0 } }
       else at = (wholeTurns && items[at] && mine(items[at]) ? turnFrom(at).end : at) + 1
       launch(main)
@@ -520,7 +567,20 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       launch(main)
     },
-    done() { deps.listener?.finish() },
+    skipToMine() {
+      if (drill) return
+      set({ notice: undefined })
+      carry = { id: '', text: '' }
+      ledIn = true
+      const past = wholeTurns && items[at] && mine(items[at]) ? turnFrom(at).end : at
+      const mineNext = items.findIndex((x, i) => i > past && mine(x))
+      if (mineNext < 0) return launch(close)
+      const cue = items.findLastIndex((x, i) => i < mineNext && isLine(x) && !!spoken(x))
+      at = cue > past ? cue : mineNext
+      launch(main)
+    },
+    finish() { set({ notice: undefined }); launch(close) },
+    done() { const t = tapped; tapped = undefined; if (t) t(); else deps.listener?.finish() },
     prompt() {
       const line = current()
       if (!line || !mine(line)) return

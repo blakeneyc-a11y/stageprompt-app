@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addPlay, fill, heard, key, maybe, nameOf, open, page, pause, press, say, see, until, wipe } from './ui-helpers'
-import { listPlays } from '../src/store/db'
+import { listPlays, savePlay } from '../src/store/db'
+import { samplePlay } from './store-sample'
+import { DEFAULT_SETTINGS } from '../src/core/types'
+import { grade } from '../src/core/grade'
+import { createSession } from '../src/stage/session'
+import { getBooking } from '../src/ui/theatre'
+import { segsFor } from '../src/ui/words'
 
 beforeEach(wipe)
 afterEach(() => { vi.unstubAllGlobals })
@@ -10,8 +16,9 @@ const line = (t: string) => new RegExp(t)
 describe('first visit to finished scene', () => {
   it('explains itself, then takes a pasted script to a chosen part', async () => {
     await open()
-    await see('Learn your lines with the rest of the cast in the room.')
-    expect(page()).toContain('Realistic voices need your ElevenLabs key')
+    await see('It plays everyone else, and never gets bored.')
+    expect(page()).toContain('Without recorded voices you’ll hear this device’s own')
+    expect(page()).not.toContain('Home Screen')
     await addPlay()
     expect(page()).toMatch(/You’re playing Tobin/i)
     expect(page()).toMatch(/0 of 5 lines solid/)
@@ -47,7 +54,7 @@ describe('first visit to finished scene', () => {
     await press('Leave the scene')
     await press('Back to sections')
     await see('1 line to go over')
-    await press('Run them')
+    await press('Run it')
     await until(() => document.querySelector('.typing input'))
     await press('Leave the scene')
     await see('1 line to go over')
@@ -66,7 +73,7 @@ describe('first visit to finished scene', () => {
     await until(() => document.querySelector('.said')!.textContent === 'It went over the side with the oars.')
     await say('It went over the side with the oars')
     for (;;) { const next = await until(() => (page().includes('marked') ? 'end' : maybe('Skip this line') && 'skip')); if (next === 'end') break; await press('Skip this line') }
-    await see('1 line marked, 1 prompt')
+    await see('1 line marked, 1 prompt. Scene One.')
   })
   it('stops on a slip when asked to, with an empty box for the second go', async () => {
     await addPlay()
@@ -187,7 +194,6 @@ describe('the script', () => {
   })
   it('clears a doubt, and shows everything again after the last one', async () => {
     await addPlay()
-    const { savePlay } = await import('../src/store/db')
     const [p] = await listPlays()
     p.scenes[0].items.find(i => i.kind === 'line')!.flag = 'Not sure who says this.'
     await savePlay(p)
@@ -200,5 +206,208 @@ describe('the script', () => {
     expect(nameOf(document.querySelector('[role=radio][aria-checked=true]')!)).toBe('Everything')
     await fill('Find in the script', 'zebra')
     await see('Nothing in the script matches that.')
+  })
+})
+
+describe('leaving part-way', () => {
+  const skipTo = async (words: string) => { for (let i = 0; i < 12 && !document.querySelector('.said')?.textContent!.includes(words); i++) { await press('Skip this line'); await pause(10) } }
+  it('carries on from the same place, on the section page and the play page, and forgets it at the end', async () => {
+    await addPlay()
+    await press(/Scene One/i)
+    await press('Start the scene')
+    await say('It went over the side with the oars')
+    await say('I rowed toward the smell of your cooking')
+    await until(() => document.querySelector('.said')?.textContent!.includes('burn the onions') && document.querySelector('.typing'))
+    await press('Leave the scene')
+    // Its cue comes first, or there'd be nothing to answer.
+    heard.length = 0
+    await press('Carry on from “You always were a flatterer, Tobin.”')
+    await until(() => document.querySelector('.typing'))
+    expect(heard.join()).toContain('flatterer')
+    expect(heard.join()).not.toContain('lantern')
+    await press('Leave the scene')
+    await press('Back to sections')
+    await press(/^Carry on with “.*Scene One/i)
+    await say('And you always burn the onions')
+    await see('Word perfect.')
+    await press('Done')
+    await press(/^Back to “/)
+    await until(() => maybe('Start the scene'))
+    expect(maybe(/^Carry on/)).toBeUndefined()
+  })
+  it('says nothing when they had barely started, or the line has gone from the script', async () => {
+    await addPlay()
+    await press(/Scene One/i)
+    await press('Start the scene')
+    await until(() => document.querySelector('.typing'))
+    await press('Leave the scene')
+    expect(maybe(/^Carry on/)).toBeUndefined()
+    await press('Start the scene')
+    await until(() => document.querySelector('.typing'))
+    await skipTo('burn the onions')
+    await press('Leave the scene')
+    await until(() => maybe(/^Carry on/))
+    const [p] = await listPlays()
+    p.scenes[0].items = p.scenes[0].items.filter(i => !(i.kind === 'line' && i.segs[0].t.includes('burn the onions')))
+    await savePlay(p)
+    await open(`#/play/${p.id}/scene/${p.scenes[0].id}`)
+    await until(() => maybe('Start the scene'))
+    expect(maybe(/^Carry on/)).toBeUndefined()
+    localStorage.setItem('offbook.places', '{"broken":')
+    await open(`#/play/${p.id}`)
+    await until(() => document.querySelector('.sections'))
+  })
+  it('remembers the step in a speech, says which, and puts the list back where it was', async () => {
+    await addPlay()
+    await press('Speeches')
+    await until(() => maybe('Build it up'))
+    const moves: number[] = []
+    vi.stubGlobal('scrollTo', (_: number, y: number) => { moves.push(y) })
+    vi.stubGlobal('scrollY', 640)
+    await press('Build it up')
+    await until(() => document.querySelector('.typing'))
+    expect(document.querySelector('.where span')!.textContent).toMatch(/^step 1 of \d+$/)
+    for (let i = 0; i < 3; i++) await press('Skip this line')
+    await press('Leave the scene')
+    await until(() => maybe('Start over'))
+    expect(moves.at(-1)).toBe(640)
+    await press('Carry on from step 4')
+    expect(getBooking()).toMatchObject({ step: 3, from: 0 })
+  })
+  it('carries on in Cues without giving the line away', async () => {
+    await addPlay()
+    await press(/Scene One/i)
+    await press(/^Cues only/)
+    await press('Start the cues')
+    await say('no idea at all')
+    await press('Next')
+    await until(() => document.querySelector('.typing'))
+    expect(document.querySelector('.where span')!.textContent).toBe('2 of 4')
+    await press('Leave the scene')
+    await press('Carry on, 3 lines to go') // two not reached yet, and the one that was missed
+  })
+})
+
+describe('waiting for my turn', () => {
+  const LONG = `THE WAIT\n\nSCENE ONE\n\nMARA\nStart now.\n\nTOBIN\nI have started.\n\n${['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map(n => `${n === 'One' || n === 'Three' || n === 'Five' ? 'MARA' : 'JOAN'}\nThis is speech number ${n}.`).join('\n\n')}\n\nTOBIN\nMy turn again at last.\n\nMARA\nThat was the end of you.\n\nJOAN\nNearly the end of us all.\n`
+  const p = samplePlay(), canSkip = 'skipToMine' in createSession({ play: p, scene: p.scenes[0], mode: 'run', help: 'full', settings: DEFAULT_SETTINGS }, { player: {} as any })
+  // Until the session can do it, the page has nothing to offer.
+  it.skipIf(!canSkip)('skips to my next line, and stops after my last', async () => {
+    await open()
+    await press(/^Add a script/)
+    await press('Paste text instead')
+    await fill('Paste the script', LONG)
+    await press('Next')
+    await press('Quick read')
+    await press(/^Tobin/i)
+    await press(/Scene One/i)
+    // Voices that never get to the end, so there is a wait to skip.
+    const speak = speechSynthesis.speak, slow = (u: any) => { if (u.volume) heard.push(u.text) }
+    try {
+      await press('Start the scene')
+      await until(() => document.querySelector('.typing'))
+      expect(maybe('Skip to my next line')).toBeUndefined()
+      speechSynthesis.speak = slow
+      await say('I have started')
+      await until(() => maybe('Skip to my next line'))
+      speechSynthesis.speak = speak
+      await press('Skip to my next line')
+      await until(() => document.querySelector('.said')!.textContent!.includes('My turn again') && document.querySelector('.typing'))
+      expect(heard.join()).not.toContain('number Three')
+      speechSynthesis.speak = slow
+      await say('My turn again at last')
+      await press('Finish here')
+      await see('2 lines marked')
+    } finally { speechSynthesis.speak = speak }
+  })
+})
+
+describe('what the words look like', () => {
+  it('keeps my directions in view when the words are hidden, in one line or several', async () => {
+    await addPlay()
+    const [p] = await listPlays()
+    const at = p.scenes[0].items.findIndex(i => i.kind === 'line' && i.segs.some(s => s.t.includes('smell of your cooking')))
+    const l = p.scenes[0].items[at]
+    if (l.kind !== 'line') throw 0
+    l.segs = [{ k: 'dir', t: '(Sitting)' }, { k: 'say', t: 'I rowed toward' }, { k: 'dir', t: '(Getting up)' }, { k: 'say', t: 'the smell of your cooking.' }]
+    p.scenes[0].items.splice(at + 1, 0, { id: 'more', kind: 'line', who: l.who, segs: [{ k: 'dir', t: '(Bowing)' }, { k: 'say', t: 'Truly I did.' }] })
+    await savePlay(p)
+    await open(`#/play/${p.id}/scene/${p.scenes[0].id}`)
+    await press('First letters')
+    await press('Start the scene')
+    await say('It went over the side with the oars')
+    await until(() => document.querySelector('.said')?.textContent!.includes('(Sitting)') && document.querySelector('.typing'))
+    expect(document.querySelector('.said')!.textContent).toBe('(Sitting) I r… t… (Getting up) t… s… o… y… c…. (Bowing) T… I d….')
+    await press('Nothing')
+    expect(document.querySelector('.said')!.textContent).toBe('(Sitting) Your line (Getting up) … (Bowing) …')
+    expect([...document.querySelectorAll('.said em')].map(e => e.textContent)).toEqual(['(Sitting)', '(Getting up)', '(Bowing)'])
+  })
+  it('finds the directions inside one phrase of a speech', () => {
+    const segs = [{ k: 'dir' as const, t: '(Up)' }, { k: 'say' as const, t: 'One two  three' }, { k: 'dir' as const, t: '(Down)' }, { k: 'say' as const, t: 'four five.' }, { k: 'dir' as const, t: '(Exit)' }]
+    const text = (t: string) => segsFor(segs, t).map(s => s.t).join(' ')
+    expect(text('One two')).toBe('(Up) One two')
+    expect(text('two three four')).toBe('two three (Down) four')
+    expect(text('four five.')).toBe('(Down) four five. (Exit)')
+    expect(text('One two three four five.')).toBe('(Up) One two three (Down) four five. (Exit)')
+    expect(text('not in it')).toBe('not in it')
+  })
+  it('says what was said instead, and leaves a hopeless try unmarked', async () => {
+    await addPlay()
+    await press(/Scene One/i)
+    await press('Start the scene')
+    await say('It went under the side with the oars')
+    await until(() => document.querySelector('.last'))
+    expect(document.querySelector('.last')!.textContent).toBe('88% You said “under” for “over”'.replace('88', String(grade('It went over the side with the oars.', 'It went under the side with the oars').score)))
+    await say('bananas are cheaper on Tuesdays')
+    await say('And you always burn the onions')
+    await see('2 lines to tidy up')
+    const row = [...document.querySelectorAll('.marks li')].find(e => e.textContent!.includes('cooking'))!
+    expect(row.querySelector('.w')).toBeNull()
+    expect(row.textContent).toContain('What you said “bananas are cheaper on Tuesdays”')
+  })
+  it('does not name a drill as if it were a section', async () => {
+    await addPlay()
+    await press('Speeches')
+    await press('Try it from memory')
+    await say('That will be my good hat')
+    await press('Next')
+    for (let i = 0; i < 8 && !document.querySelector('.score'); i++) { await press('Skip this line'); await pause(5) }
+    await see('1 line marked.')
+    expect(page()).not.toContain('From memory')
+  })
+  it('gives every way of rehearsing a short description, the full one when chosen', async () => {
+    await addPlay()
+    await press(/Scene One/i)
+    const rows = [...document.querySelectorAll('.modes li')]
+    expect(rows).toHaveLength(5)
+    for (const r of rows.filter(r => !r.querySelector('[aria-checked=true]'))) expect(r.querySelector('button > span')!.textContent!.length).toBeLessThanOrEqual(45)
+    expect(rows.find(r => r.querySelector('[aria-checked=true]'))!.textContent).toContain('as much or as little as you like')
+  })
+  it('shows no cue light while only listening', async () => {
+    await addPlay()
+    await press(/Scene Two/i)
+    await press(/^Listen/)
+    await press('Play it')
+    await until(() => document.querySelector('.stage'))
+    expect(page()).not.toContain('Stand by')
+    await see('End of section')
+  })
+})
+
+describe('an iPhone', () => {
+  const ua = (v?: string) => { if (v) Object.defineProperty(navigator, 'userAgent', { configurable: true, value: v }); else delete (navigator as any).userAgent }
+  afterEach(() => ua())
+  it('is told about the Home Screen once, in Safari only', async () => {
+    ua('Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140 Mobile/15E148 Safari/604.1')
+    await open()
+    await see('It plays everyone else')
+    expect(page()).not.toContain('Add to Home Screen')
+    ua('Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1')
+    await open()
+    await see('Add to Home Screen')
+    await press('Got it')
+    await open()
+    await see('It plays everyone else')
+    expect(page()).not.toContain('Add to Home Screen')
   })
 })

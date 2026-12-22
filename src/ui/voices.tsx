@@ -1,11 +1,13 @@
 /** Who sounds like what: automatic casting, and changing it by hand. */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type { Age, CastVoice, Character, Gender, Item, Play, VoiceBrief } from '../core/types'
 import { asStaged } from '../core/practice'
 import { isLine, spoken } from '../core/types'
 import { estimateDirecting, withNotes, withoutNotes } from '../importer/direct'
 import { applyCast, candidates, castPlay } from '../voice/casting'
 import { planScene } from '../voice/lineaudio'
+import { AboutSheet, LookSheet, Study } from './bio'
+import { byLines } from './cast'
 import { gel, PLAIN } from './gels'
 import { lipsFor, Mouth, type Lips } from './mouth'
 import { lineAudio, plural, voiceKit, useKeys, useSettings, useWakeLock } from './hooks'
@@ -26,6 +28,10 @@ const castAround = (p: Play, r: Parameters<typeof applyCast>[1]): Play => {
 }
 /** Plays being cast now. It carries on if they leave the page, so coming back must not start it again. */
 const underway = new Map<string, Promise<unknown>>()
+const watching = new Set<() => void>()
+const tell = () => { for (const f of [...watching]) f() }
+/** True while the play's voices are being chosen. A run started then would use this device's own voices all the way through. */
+export const useBeingCast = (playId: string) => useSyncExternalStore(f => { watching.add(f); return () => { watching.delete(f) } }, () => underway.has(playId))
 
 /** Casts anyone without a voice, once a key is there. */
 export function useCasting(play: Play | undefined, update: Update) {
@@ -41,6 +47,7 @@ export function useCasting(play: Play | undefined, update: Update) {
     if (before) { await before; return setBusy('') }
     let over = () => {}
     underway.set(play.id, new Promise<void>(ok => { over = ok }))
+    tell()
     try {
       const from = again ? { ...play, characters: play.characters.map(c => (c.voice?.chosen ? c : { ...c, voice: undefined })), narrator: play.narrator.voice?.chosen ? play.narrator : { ...play.narrator, voice: undefined } } : play
       const r = await castPlay(from, kit.client, p => setBusy(`Finding voices: ${p.done} of ${p.total}`))
@@ -51,6 +58,7 @@ export function useCasting(play: Play | undefined, update: Update) {
       }
     } catch (e) { setProblem((e as Error).message) }
     underway.delete(play.id)
+    tell()
     over()
     setBusy('')
   }
@@ -59,8 +67,19 @@ export function useCasting(play: Play | undefined, update: Update) {
   return { busy, problem, cast }
 }
 
-const AGES: Record<Age, string> = { child: 'a child', young: 'young', middle: 'middle-aged', old: 'older' }
-export const briefWords = (b: VoiceBrief) => [AGES[b.age], b.gender === 'neutral' ? '' : b.gender, b.accent, ...b.traits].filter(Boolean).join(', ')
+const WHOSE: Record<Gender, Record<Age, string>> = {
+  female: { child: 'girl’s', young: 'young woman’s', middle: 'woman’s', old: 'older woman’s' },
+  male: { child: 'boy’s', young: 'young man’s', middle: 'man’s', old: 'older man’s' },
+  neutral: { child: 'child’s', young: 'young', middle: '', old: 'older' },
+}
+/** "A bright, precise girl’s voice, Canadian". */
+export function briefWords(b: VoiceBrief): string {
+  const traits = b.traits.map(t => t.trim().replace(/[.,;]+$/, '')).filter(Boolean).map(t => (/^\p{Lu}\p{Ll}/u.test(t) && t !== b.accent ? t[0].toLowerCase() + t.slice(1) : t))
+  // One word goes in front of the voice. "A slight lisp" has to follow it.
+  const before = traits.filter(t => !/\s/.test(t)), after = traits.filter(t => /\s/.test(t))
+  const it = [before.join(', '), WHOSE[b.gender][b.age], 'voice'].filter(Boolean).join(' ')
+  return [`${/^([aeio]|u(?!ni|se|su|k)|ho(nest|ur))/i.test(it) ? 'An' : 'A'} ${it}`, b.accent?.trim(), ...after].filter(Boolean).join(', ')
+}
 
 /** Hearing one line on its own, outside a scene. */
 export function useHear(play: Play) {
@@ -102,11 +121,14 @@ function sampleItem(play: Play, id?: string): Item {
 
 export function Cast({ play, update, casting }: { play: Play; update: Update; casting: ReturnType<typeof useCasting> }) {
   const keys = useKeys()
-  const [open, setOpen] = useState<string>()
+  const [open, setOpen] = useState<string>(), [look, setLook] = useState<string>(), [about, setAbout] = useState<string>()
   const { hear, said, state } = useHear(play)
   const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
+  const order = useMemo(() => byLines(play).map(r => r.c.id), [play]), rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
+  const reader = play.characters.find(c => c.id === about)
   const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string; lips?: Lips; n?: number }[] = [
-    ...play.characters.map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour })),
+    // Mine first, then whoever says the most.
+    ...[...play.characters].sort((a, b) => Number(!!play.me?.includes(b.id)) - Number(!!play.me?.includes(a.id)) || rank(a.id) - rank(b.id)).map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour })),
     { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN },
   ]
   const row = rows.find(r => r.id === open)
@@ -117,6 +139,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {said && <Note kind="warn">{said}</Note>}
       {!keys.elevenlabs && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
       <Direction play={play} update={update} />
+      <Study play={play} update={update} />
       <ul className="cast">
         {rows.map(r => (
           <li key={r.id} style={{ '--gel': r.colour } as CSSProperties}>
@@ -124,11 +147,13 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
             <div>
               <h3>{r.name} {r.id && play.me?.includes(r.id) ? <span className="you">you</span> : null}</h3>
               {r.about && <p>{r.about}</p>}
-              <p className="muted small">Sounds {briefWords(r.brief)}.</p>
+              <p className="muted small">{briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
               <div className="row">
                 <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(sampleItem(play, r.id || undefined), r.id)}>{state?.id === r.id && state.at === 'fetching' ? 'Fetching…' : 'Hear a line'}</Btn>
                 <Btn aria-label={`${keys.elevenlabs ? 'Change voice' : 'Edit description'} for ${r.name}`} onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
+                {r.id && <Btn aria-label={`Change the mouth for ${r.name}`} onClick={() => setLook(r.id)}>Change mouth</Btn>}
+                {r.id && play.characters.find(c => c.id === r.id)?.bio && <Btn aria-label={`About ${r.name}`} onClick={() => setAbout(r.id)}>About them</Btn>}
               </div>
             </div>
           </li>
@@ -136,6 +161,8 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       </ul>
       {keys.elevenlabs && <Btn icon="again" disabled={!!casting.busy} onClick={() => void casting.cast(true)}>Cast everyone again</Btn>}
       <Ready play={staged} items={everything} includeMe={false} />
+      {look && <LookSheet play={play} id={look} update={update} onClose={() => setLook(undefined)} />}
+      {reader && <AboutSheet play={play} c={reader} onClose={() => setAbout(undefined)} />}
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
     </section>
   )
@@ -167,7 +194,7 @@ function Direction({ play, update }: { play: Play; update: Update }) {
   return (
     <Note>
       {at !== undefined ? <><p>Claude is working through the scenes, writing an acting note for each line.</p><Bar pct={at * 100} label="Writing acting notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
-        <><p><b>{bare >= all * .9 ? 'The voices have no acting notes yet.' : `${plural(bare, 'line')} have no acting notes.`}</b> Claude can go through the script and note how each line should be played, so the cast perform it. About ${estimateDirecting(play).toFixed(2)} on your Anthropic account.</p>
+        <><p><b>Want them to act it?</b> At the moment the voices go by {bare >= all * .9 ? 'the words alone' : `the words alone on ${plural(bare, 'line')}`}. Claude can read the scenes and write them a note on how to play each line. It’s optional, and comes to about ${estimateDirecting(play).toFixed(2)} on your Anthropic account.</p>
           <div className="row">{keys.anthropic ? <Btn kind="main" onClick={() => void run()}>Direct the cast</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
       )}
       {problem && <p role="alert">{problem}</p>}
@@ -220,7 +247,7 @@ function Picker({ play, id, name, brief, voice, update, onClose }: { play: Play;
   return (
     <Sheet title={`Voice for ${name}`} onClose={onClose}>
       <details open={!kit}>
-        <summary>What I’m listening for: {briefWords(current())}</summary>
+        <summary>What I’m listening for: {briefWords(current()).replace(/^A/, 'a')}</summary>
         {brief.evidence && <p className="muted small">From the script: {brief.evidence}</p>}
         <Segmented<Gender> label="Voice type" value={want.gender} onChange={gender => setWant({ ...want, gender })} options={[{ v: 'female', t: 'Female' }, { v: 'male', t: 'Male' }, { v: 'neutral', t: 'Either' }]} />
         <Segmented<Age> label="Age" value={want.age} onChange={age => setWant({ ...want, age })} options={[{ v: 'child', t: 'Child' }, { v: 'young', t: 'Young' }, { v: 'middle', t: 'Middle' }, { v: 'old', t: 'Older' }]} />

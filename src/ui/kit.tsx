@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode, type ButtonHTMLAttributes, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Mouth } from './mouth'
 
 const PATHS: Record<string, string> = {
@@ -64,15 +65,15 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
     if (!d.open) d.showModal()
     return () => d.close()
   }, [])
-  return (
+  // Drawn outside the page, or it would take on the colours of whatever card its button sits in.
+  return createPortal(
     <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onClose={() => { if (ref.current) onClose() }}
       onPointerDown={e => { pressed.current = e.target === ref.current }} onClick={e => { if (pressed.current && e.target === ref.current) onClose() }}>
       <div className="sheet-in">
         <header><h2>{title}</h2><IconBtn icon="close" label="Close" onClick={onClose} /></header>
         {children}
       </div>
-    </dialog>
-  )
+    </dialog>, document.body)
 }
 export const Note = ({ kind = 'info', children }: { kind?: 'info' | 'warn' | 'good'; children: ReactNode }) => <div className={`note ${kind}`} role={kind === 'warn' ? 'alert' : 'status'}>{children}</div>
 export const Mark = () => <span className="mark"><Mouth open={.42} /></span>

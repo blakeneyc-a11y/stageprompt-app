@@ -51,6 +51,8 @@ export type Listener = {
 
 /** Unhurried stage speech, words a second. */
 const PACE = 2.6
+/** And a slow one: someone still finding the words is only part-way through when a quick speaker would be done. */
+const SLOW = 2.2
 const NO_SPEECH_MS = 12_000
 /** Actors pause in the middle of a line, so silence counts for less until most of it is out. */
 const EARLY = 2.2
@@ -79,7 +81,9 @@ export class EndOfLine {
 
   constructor(expectedWords: number, private patience: number, private floor?: number) {
     // A one-word line is over almost as soon as it starts; don't hold it to a proportion.
-    this.need = expectedWords <= 3 ? 150 : Math.max(300, (expectedWords / PACE) * 700)
+    this.need = expectedWords <= 3 ? 150 : Math.max(300, (expectedWords / SLOW) * 720)
+    // Nobody pauses in the middle of "No."
+    if (expectedWords <= 3) this.patience *= .75
     this.cap = hardCap(expectedWords)
   }
 
@@ -234,7 +238,8 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
   let closed = false
   let patience = cfg.patience
 
-  const alive = () => !!stream?.getAudioTracks().some(t => t.readyState === 'live')
+  /** A phone call leaves the microphone open but muted. */
+  const alive = () => !!stream?.getAudioTracks().some(t => t.readyState === 'live' && !t.muted)
 
   /** Must run inside the tap itself: Safari only lets a page start its audio clock there. */
   const wakeMeter = () => {
@@ -250,9 +255,14 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
     if (!canRecord()) throw new VoiceError('other', "This browser can't record sound here. Open the app in Safari or Chrome over https, or type your lines.")
     return (opening ??= (async () => {
       setMicSession(true)
+      stream?.getTracks().forEach(t => t.stop())
+      stream = undefined
+      // Cleaning up echo puts an iPhone into its phone-call sound, which makes the voices thin and quiet. The microphone
+      // is only used when nobody else is speaking, so there is no echo to clean up.
+      const clean = !isIOS()
       try {
         const s = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+          audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: true, channelCount: 1 },
         })
         if (closed) { s.getTracks().forEach(t => t.stop()); throw new VoiceError('other', 'Listening was turned off.') }
         stream = s
@@ -299,6 +309,8 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
       const early: Session = { finish: () => { asked ??= 'finish' }, cancel: () => { asked = 'cancel' } }
       current = early
       const s = await open().catch(e => { if (current === early) current = undefined; throw e })
+      // With no echo control the end of the cue would be heard as the start of the line.
+      if (isIOS()) await new Promise(r => setTimeout(r, 150))
       // Cancelled, or overtaken by another line, while the permission box was up.
       if (asked === 'cancel' || current !== early) return { said: '', ms: 0, cancelled: true }
 

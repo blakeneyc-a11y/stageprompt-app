@@ -77,6 +77,8 @@ export type TtsRequest = {
   /** Mutable on purpose: setting `now` later moves a waiting request to the front of the queue. */
   urgency?: { now: boolean }
   signal?: AbortSignal
+  /** Gives the request up if it hasn't been sent yet. One already sent is finished, because it is paid for. */
+  waiting?: AbortSignal
 }
 
 export type KeyCheck =
@@ -89,6 +91,8 @@ export type KeyCheck =
       resetsAt?: number
       /** Something worth telling the person even though the key works. */
       note?: string
+      /** It can't turn speech into text. */
+      deaf?: boolean
     }
   | { ok: false; reason: string; kind: VoiceErrorKind }
 
@@ -105,18 +109,22 @@ const DIRECT = 'https://api.elevenlabs.io'
 const PROXY = '/el'
 
 type Route = typeof DIRECT | typeof PROXY
+/** When the relay was last found to be the way in. One bad moment shouldn't send a whole evening through it, so the direct way gets another try. */
+let relayed = 0
+const RETRY_DIRECT = 5 * 60_000
 let route: Route = DIRECT
 /** For tests. */
-export const resetRoute = () => { route = DIRECT }
+export const resetRoute = () => { route = DIRECT; relayed = 0 }
 
 const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError'
 const aborted = () => new DOMException('Stopped', 'AbortError')
 
 /**
  * One door to the API. Some browsers or networks block the direct call (CORS, ad blockers); the site
- * then relays it through its own address. Whichever worked last is tried first for the session.
+ * then relays it through its own address. Whichever worked last is tried first, for a few minutes.
  */
 export async function elFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (route === PROXY && Date.now() - relayed > RETRY_DIRECT) route = DIRECT
   const order: Route[] = route === DIRECT ? [DIRECT, PROXY] : [PROXY, DIRECT]
   let raw = ''
   for (const base of order) {
@@ -127,6 +135,7 @@ export async function elFetch(path: string, init: RequestInit = {}): Promise<Res
         raw ||= 'relay not available'
         continue
       }
+      if (base === PROXY && route !== PROXY) relayed = Date.now()
       route = base
       return res
     } catch (e) {
@@ -176,6 +185,9 @@ export function toVoiceError(status: number, body: string, retryAfter?: string |
     // Before the paid-plan test: "too many requests" answers also suggest upgrading.
     : status === 429 ? 'rate-limited'
     : has(/free users|free tier|paid[_ ]plan|subscription_required|feature_not_available|upgrade your|unusual_activity/) ? 'needs-paid-plan'
+    // About one voice, not the key.
+    : has(/voice_access_denied/) ? 'voice-missing'
+    : has(/model_access_denied/) ? 'needs-paid-plan'
     : has(/missing_permissions?|insufficient_permissions?|missing the permission/) ? 'no-permission'
     : has(/voice_not_found|voice.{0,60}(was not found|not found|does not exist|not in your)/) ? 'voice-missing'
     : has(/text_too_long|max_character|character limit|file_too_large|maximum length/) || status === 413 ? 'too-long'
@@ -187,6 +199,8 @@ export function toVoiceError(status: number, body: string, retryAfter?: string |
   let say = SAY[kind]
   if (has(/voice_limit|voice slots|maximum (number|amount) of (custom )?voices/)) {
     say = 'Your ElevenLabs account has no room for another voice. Remove one you no longer use on elevenlabs.io, or pick a voice you already have.'
+  } else if (has(/model_access_denied/)) {
+    say = "Your ElevenLabs account doesn't include this voice quality. Try the other one in Settings."
   } else if (has(/unusual_activity/)) {
     say = 'ElevenLabs has paused free use from this network. A paid plan lifts that.'
   }
@@ -204,12 +218,13 @@ const sleepFor = (ms: number, signal?: AbortSignal) => new Promise<void>((ok, no
   signal?.addEventListener('abort', stop, { once: true })
 })
 
-/** At most `max` jobs at once; the next one started is the first marked urgent, else the oldest. */
+/** At most `max` jobs at once; the next one started is the latest marked urgent, else the oldest. The signal only stops a job that is still waiting. */
 class Queue {
   private running = 0
   private waiting: { urgency: { now: boolean }; go: () => void }[] = []
   constructor(private max: number) {}
   async run<T>(urgency: { now: boolean }, job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw aborted()
     if (this.running >= this.max) {
       await new Promise<void>((ok, no) => {
         const entry = { urgency, go: ok }
@@ -221,7 +236,7 @@ class Queue {
       })
     } else this.running++
     try { return await job() } finally {
-      const i = Math.max(0, this.waiting.findIndex(w => w.urgency.now))
+      const i = Math.max(0, this.waiting.findLastIndex(w => w.urgency.now))
       const next = this.waiting.splice(i, 1)[0]
       if (next) next.go() // hands its slot straight on, so `running` is unchanged
       else this.running--
@@ -302,14 +317,14 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
     }
   }
 
-  /** Retries what may pass by itself: busy, server trouble, and one dropped connection. */
-  async function call<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** Retries what may pass by itself: busy, server trouble, and one dropped connection. Not a dropped one when it `costs`: the first may have been made and charged. */
+  async function call<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal, costs = false): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       try { return await once(path, init, read, signal) } catch (e) {
         if (!(e instanceof VoiceError)) throw e
         const server = (e.status ?? 0) >= 500
         const busy = e.kind === 'rate-limited' && !/daily/.test(e.raw)
-        const dropped = e.kind === 'network' && e.raw !== 'timeout' && attempt === 0
+        const dropped = e.kind === 'network' && e.raw !== 'timeout' && attempt === 0 && !costs
         if (!(server || busy || dropped) || attempt >= 3) throw e
         await sleepFor(Math.min(e.retryAfterMs ?? backoff * 2 ** attempt * (0.8 + Math.random() * 0.4), 15_000), signal)
       }
@@ -326,12 +341,24 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
         if (e instanceof VoiceError) return { ok: false, kind: e.kind, reason: e.message }
         throw e
       }
+      /** Asks for nothing at all, so it costs nothing. Only being told the key isn't allowed counts. */
+      const barred = (path: string, init: RequestInit) => once(path, { method: 'POST', ...init }, async () => null).then(() => false, e => e instanceof VoiceError && e.kind === 'no-permission')
+      const cant = async () => {
+        const [speak, hear] = await Promise.all([
+          barred('/v1/text-to-speech/key-check', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '' }) }),
+          barred('/v1/speech-to-text', { body: new FormData() }),
+        ])
+        return { speak, hear }
+      }
+      const MUTE: KeyCheck = { ok: false, kind: 'no-permission', reason: "This key isn't allowed to make voices. Edit it on elevenlabs.io and allow Text to Speech." }
+      const DEAF = "This key isn't allowed to listen, so your lines will be heard by the browser or typed. To change that, allow Speech to Text on the key."
       try {
-        const s = await get('/v1/user/subscription')
+        const s = await get('/v1/user/subscription'), no = await cant()
+        if (no.speak) return MUTE
         return {
-          ok: true, tier: str(s.tier), used: s.character_count, limit: s.character_limit,
+          ok: true, ...(no.hear && { deaf: true }), tier: str(s.tier), used: s.character_count, limit: s.character_limit,
           resetsAt: s.next_character_count_reset_unix ? s.next_character_count_reset_unix * 1000 : undefined,
-          note: s.tier === 'free' ? SAY['needs-paid-plan'] : undefined,
+          note: [s.tier === 'free' && SAY['needs-paid-plan'], no.hear && DEAF].filter(Boolean).join(' ') || undefined,
         }
       } catch (e) {
         if (!(e instanceof VoiceError) || e.kind !== 'no-permission') return no(e)
@@ -340,7 +367,8 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
       const note = "This key works, but it can't show your credit balance. Allow User (read) on the key to see it."
       try {
         await get('/v2/voices?page_size=1')
-        return { ok: true, note }
+        const no = await cant()
+        return no.speak ? MUTE : { ok: true, note: no.hear ? `${note} ${DEAF}` : note, ...(no.hear && { deaf: true }) }
       } catch (e) {
         if (!(e instanceof VoiceError) || e.kind !== 'no-permission') return no(e)
       }
@@ -369,7 +397,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
             const buf = await r.arrayBuffer()
             if (!buf.byteLength) throw new VoiceError('other', 'ElevenLabs sent back an empty recording. Try that line again.', { status: r.status })
             return new Blob([buf], { type: 'audio/mpeg' })
-          }, req.signal)
+          }, req.signal, true)
         }
         let added = false
         for (;;) {
@@ -384,7 +412,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
             } else throw e
           }
         }
-      }, req.signal)
+      }, req.waiting ?? req.signal)
     },
 
     async transcribe(audio, { names, language = 'en', signal } = {}) {

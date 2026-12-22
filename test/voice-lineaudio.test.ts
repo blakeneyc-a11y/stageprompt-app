@@ -237,3 +237,30 @@ describe('line audio', () => {
     expect(r.bought).toBeLessThanOrEqual(2)
   })
 })
+
+describe('when the scene moves on', () => {
+  const item = (n: number) => ({ key: `k${n}`, text: `Line ${n}.`, plain: `Line ${n}.`, speech: { stability: .4 }, voice: { provider: 'elevenlabs', voiceId: 'v', name: 'V' }, chars: 7, kind: 'line', itemId: `i${n}`, who: ['a'], brief: { gender: 'neutral', age: 'middle', traits: [] }, voiceIndex: 0, model: 'eleven_v4', playId: 'p' }) as unknown as PlanItem
+  const nothing = { getAudio: async () => undefined, audioKeys: async () => new Set<string>() }
+  it('gives up what was not sent, but not what is being recorded for later', async () => {
+    const signals = new Map<string, AbortSignal>()
+    const audio = createLineAudio({ tts: r => new Promise<Blob>((_, no) => { signals.set(r.text, r.waiting!); r.waiting!.addEventListener('abort', () => no(new Error('gone'))) }) }, { ...nothing, putAudio: async () => true })
+    const played = audio.ensure(item(1)).catch(() => 'gone')
+    void audio.buyAll([item(2)])
+    await new Promise(r => setTimeout(r, 5))
+    audio.abandon()
+    expect(await played).toBe('gone')
+    expect(signals.get('Line 2.')!.aborted).toBe(false)
+    void audio.ensure(item(1)).catch(() => {})
+    await new Promise(r => setTimeout(r, 5))
+    expect(signals.get('Line 1.')!.aborted).toBe(false)
+  })
+  it('keeps a clip in hand when the device is full, and says so when recording everything', async () => {
+    let made = 0
+    const audio = createLineAudio({ tts: async () => { made++; return new Blob(['x']) } }, { ...nothing, putAudio: async () => false })
+    await audio.ensure(item(1)); await audio.ensure(item(1))
+    expect(made).toBe(1)
+    const r = await audio.buyAll([item(1), item(2), item(3), item(4)])
+    expect(r.stopped?.message).toContain('out of room')
+    expect(made).toBeLessThan(4)
+  })
+})
