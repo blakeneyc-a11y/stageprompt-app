@@ -85,6 +85,13 @@ describe('casting a mixed play', () => {
     expect(seen[0]).toContain('0/5')
     expect(seen.at(-1)).toBe('5/5 Narrator')
   })
+  it('leaves everyone who has a voice alone when one person is missing theirs', async () => {
+    const play = lamp(), old = (id: string) => ({ provider: 'elevenlabs' as const, voiceId: id, name: id })
+    play.characters = play.characters.map((c, i) => (i === 1 ? c : { ...c, voice: old(`v${i}`) })); play.narrator.voice = old('n')
+    const r = await castPlay(play, library)
+    expect([r.characters.Wren.voiceId, r.characters.Keeper.voiceId, r.narrator.voiceId]).toEqual(['v0', 'v3', 'n'])
+    expect(r.characters['Aunt Hester'].name).toBe('Nora')
+  })
   it('keeps a voice picked by hand and gives it to nobody else', async () => {
     const play = lamp()
     play.characters[3].voice = { provider: 'elevenlabs', voiceId: 'nora', name: 'Nora', chosen: true, labels: { gender: 'female' } }

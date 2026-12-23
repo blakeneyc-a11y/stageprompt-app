@@ -32,9 +32,12 @@ addEventListener('fetch', e => {
   const answer = (async () => {
     const cache = await caches.open(CACHE)
     if (fixed) { const hit = await cache.match(e.request); if (hit) return { r: hit } }
+    const net = fetch(e.request).then(r => ({ r, copy: r.ok ? r.clone() : undefined }))
     try {
-      const r = await fetch(e.request)
-      return { r, copy: r.ok ? r.clone() : undefined }
+      // A signal that is there but lets nothing through never fails, it just hangs. After a moment the kept page will do; the new one is still put away if it comes.
+      const slow = page && await cache.match('/')
+      if (slow) return await Promise.race([net, new Promise(ok => setTimeout(() => ok({ r: slow, late: net }), 3000))])
+      return await net
     } catch (err) {
       const hit = await cache.match(page ? '/' : e.request)
       if (hit) return { r: hit }
@@ -42,5 +45,5 @@ addEventListener('fetch', e => {
     }
   })()
   e.respondWith(answer.then(a => a.r))
-  e.waitUntil(answer.then(async a => { if (a.copy) await (page ? keep(a.copy) : (await caches.open(CACHE)).put(e.request, a.copy)) }).catch(() => {}))
+  e.waitUntil(answer.then(async a => { if (a.late) a = await a.late; if (a.copy) await (page ? keep(a.copy) : (await caches.open(CACHE)).put(e.request, a.copy)) }).catch(() => {}))
 })

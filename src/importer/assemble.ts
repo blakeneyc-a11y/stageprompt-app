@@ -194,8 +194,9 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
   const tracks = tracksOf(order.map(i => ({ i, name: cast.people[i].name, playedBy: entries[i]?.playedBy })))
   const characters = order.map((i, rank): Character => {
     const { name, aliases } = cast.people[i], entry = entries[i]
-    let id = slug(name)
-    for (let k = 2; [...ids.values()].includes(id); k++) id = `${slug(name)}-${k}`
+    const base = slug(name) || 'part'
+    let id = base
+    for (let k = 2; [...ids.values()].includes(id); k++) id = `${base}-${k}`
     ids.set(i, id)
     const other = [...new Set(aliases.map(x => x.trim()))].filter(x => x && nameKey(x) !== nameKey(name))
     return {

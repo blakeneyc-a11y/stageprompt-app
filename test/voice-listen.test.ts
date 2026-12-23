@@ -323,6 +323,8 @@ describe('choosing how to listen', () => {
     expect(pickEngine({ listenWith: 'auto' }, false)).toBe('type')
   })
   it('speaks plainly', () => {
+    expect(micProblem({ name: 'service-not-allowed' }).message).toContain('speech recognition')
+    expect(micProblem({ name: 'not-allowed' }).message).toContain('blocked')
     for (const n of ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'service-not-allowed', '??']) expect(micProblem({ name: n }).message).toMatch(/^[A-Z].*\.$/)
   })
 })

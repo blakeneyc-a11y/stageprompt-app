@@ -226,13 +226,13 @@ export function micProblem(e: unknown): VoiceError {
   if (e instanceof VoiceError) return e
   const name = (e as { name?: string })?.name ?? String(e)
   const say =
-    /NotAllowed|Security|not-allowed/.test(name) ? 'The microphone is blocked. Allow it for this site in your browser settings, then try again. You can type your lines meanwhile.'
+    /NotAllowed|Security|^not-allowed/.test(name) ? 'The microphone is blocked. Allow it for this site in your browser settings, then try again. You can type your lines meanwhile.'
     : /service-not-allowed/.test(name) ? "This browser won't do speech recognition here. Add an ElevenLabs key in Settings, or type your lines."
     : /NotFound|audio-capture|DevicesNotFound/.test(name) ? 'No microphone found. Plug one in or type your lines.'
     : /NotReadable|TrackStart|Abort/.test(name) ? 'Another app is using the microphone. Close it and try again.'
     : /language/.test(name) ? "This browser can't recognise English speech. Add an ElevenLabs key in Settings, or type your lines."
     : "The microphone didn't start. Try again, or type your lines."
-  return new VoiceError(/not-allowed|NotAllowed|Security/.test(name) ? 'no-permission' : 'other', say, { raw: name })
+  return new VoiceError(/^not-allowed|NotAllowed|Security/.test(name) ? 'no-permission' : 'other', say, { raw: name })
 }
 
 export function createListener(cfg: { engine: Engine; client?: Pick<VoiceClient, 'transcribe'>; patience: number; lang?: string }): Listener {

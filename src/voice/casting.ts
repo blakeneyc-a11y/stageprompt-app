@@ -370,9 +370,10 @@ function assign(play: Play, pool: ElVoice[], onEach?: (c: Character) => void): P
   const characters: Record<string, CastVoice> = {}
   const taken: Taken[] = []
   const where = (c: Character) => scenes.get(c.id) ?? new Set<string>()
-  for (const c of play.characters) if (c.voice?.chosen) { characters[c.id] = c.voice; taken.push({ voice: fromCast(c.voice), scenes: where(c) }) }
+  // Everyone who has a voice keeps it: lines may have been recorded in it. To be cast again they come here without one.
+  for (const c of play.characters) if (c.voice) { characters[c.id] = c.voice; taken.push({ voice: fromCast(c.voice), scenes: where(c) }) }
   const own = play.narrator.voice
-  if (own?.chosen) taken.push({ voice: fromCast(own), scenes: 'all' })
+  if (own) taken.push({ voice: fromCast(own), scenes: 'all' })
 
   const order = play.characters.filter(c => !characters[c.id]).sort((a, b) => (size.get(b.id) ?? 0) - (size.get(a.id) ?? 0))
   const choose = (b: VoiceBrief, at: Taken['scenes'], role: Role): CastVoice => {
@@ -387,7 +388,7 @@ function assign(play: Play, pool: ElVoice[], onEach?: (c: Character) => void): P
   for (const c of order) { characters[c.id] = choose(c.brief, where(c), 'part'); cast.set(c.id, taken.at(-1)!.voice); onEach?.(c) }
   trade(order, cast, (c, v) => score(v, c.brief, 'part', house), size)
   for (const c of order) characters[c.id] = toCast(cast.get(c.id)!, c.brief)
-  return { characters, narrator: own?.chosen ? own : choose(play.narrator.brief, 'all', 'narrator') }
+  return { characters, narrator: own ?? choose(play.narrator.brief, 'all', 'narrator') }
 }
 
 /** The lead chose first and may have taken what suited a smaller part far better. Two people swap when the play gains by it. */
@@ -411,13 +412,13 @@ function trade(people: Character[], cast: Map<string, ElVoice>, fit: (c: Charact
 export const fallbackCast = (play: Play, problem?: VoiceError): CastResult => ({ ...assign(play, INFINITY), from: 'fallback', problem })
 
 /**
- * Casts every character and the narrator. Hand-picked voices stay. Never throws for a service
+ * Casts every character who has no voice yet, and the narrator. Never throws for a service
  * problem: it falls back to the short list and says why in `problem`.
  */
 export async function castPlay(play: Play, client: Library, onProgress?: (p: CastProgress) => void): Promise<CastResult> {
   const { house } = measure(play)
-  const open = play.characters.filter(c => !c.voice?.chosen)
-  const needNarrator = !play.narrator.voice?.chosen
+  const open = play.characters.filter(c => !c.voice)
+  const needNarrator = !play.narrator.voice
   const total = open.length + 1
   const queries = [
     ...open.flatMap(c => queriesFor(c.brief, 'part', house)),

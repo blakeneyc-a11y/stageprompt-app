@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { recordAttempt, status } from '../core/practice'
 import { isLine, isMine, spoken, type Help, type Item, type LineItem, type LineProgress, type Seg } from '../core/types'
-import { getProgress, saveProgress } from '../store/db'
+import { audioKeys, getProgress, saveProgress } from '../store/db'
+import { planScene } from '../voice/lineaudio'
 import { settingsFor } from '../store/settings'
 import { createSession, opening, type Result, type Session, type View } from '../stage/session'
 import { myParts } from './cast'
@@ -9,7 +10,7 @@ import { saveNote } from '../core/director'
 import { NoteEditor } from './director'
 import { gel, PLAIN } from './gels'
 import { go, lineAudio, playPath, plural, usePlay, useWakeLock, voiceKit } from './hooks'
-import { Btn, Icon, IconBtn, Segmented } from './kit'
+import { Btn, Icon, IconBtn, Note, Segmented } from './kit'
 import { lipsFor, Mouth } from './mouth'
 import { keepPlace, sectionKey } from './resume'
 import { StartDrill, useStart } from './scene'
@@ -28,12 +29,13 @@ const bookingId = (b: Booking) => ids.get(b) ?? (ids.set(b, ++next), next)
 
 function Stage({ b }: { b: Booking }) {
   const progress = useRef<Map<string, LineProgress>>(new Map())
+  const [lost, setLost] = useState(false)
   const session = useMemo(() => createSession({
     ...b,
     onAttempt: (line, a) => {
       const p = recordAttempt(progress.current.get(line.id), line.id, a)
       progress.current.set(line.id, p)
-      void saveProgress(b.play.id, p).catch(() => {})
+      void saveProgress(b.play.id, p).then(() => setLost(false), () => setLost(true))
     },
   }, { player, audio: lineAudio(), listener: b.listener }), [b])
   const v = useSyncExternalStore(session.subscribe, session.view)
@@ -45,15 +47,17 @@ function Stage({ b }: { b: Booking }) {
     let live = true
     getProgress(b.play.id).then(p => { progress.current = p }).catch(() => {}).finally(() => { if (live) session.start() })
     whenInterrupted(() => session.pause())
-    // Recorded voices carry on with the screen locked, so just listening needn't stop. A microphone does stop.
-    const hide = () => { if (document.hidden && !(b.mode === 'listen' && voiceKit())) session.pause() }
+    // Recorded voices carry on with the screen locked, so just listening needn't stop. A microphone does stop, and so does the device's own voice.
+    let recorded = b.mode === 'listen' && !!voiceKit()
+    if (b.mode === 'listen' && !recorded) audioKeys().then(have => { recorded = planScene(b.scene.items, b.play, b.settings, { includeMe: !b.gap }).every(p => have.has(p.key)) }, () => {})
+    const hide = () => { if (document.hidden && !recorded) session.pause() }
     document.addEventListener('visibilitychange', hide)
     return () => { live = false; whenInterrupted(); document.removeEventListener('visibilitychange', hide); session.stop(); if (getBooking() === b) clearBooking() }
   }, [session])
   useEffect(() => keepPlace(b, v), [b, v.at, v.step?.at, v.phase === 'finished'])
   useWakeLock(v.phase !== 'finished' && v.phase !== 'paused')
 
-  if (v.phase === 'finished') return <Results b={b} v={v} progress={progress.current} onBack={back} />
+  if (v.phase === 'finished') return <Results b={b} v={v} progress={progress.current} lost={lost} onBack={back} />
   return <Live b={b} v={v} s={session} onLeave={back} />
 }
 
@@ -204,7 +208,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
           : b.live ? (yours && myTurn ? <div className="acts"><Btn kind="main" onClick={s.done}>They’ve said it</Btn></div> : null)
           : yours && (myTurn || v.phase === 'playing' || v.phase === 'loading')
             ? <div className="acts"><Btn onClick={s.prompt}>{v.reveal === 0 ? 'Line!' : 'Give me all of it'}</Btn>{b.listener && <Btn kind="main" disabled={v.phase !== 'yours'} onClick={s.done}>{v.phase === 'checking' ? 'Checking…' : 'I’ve finished'}</Btn>}</div>
-            : through && !yours && !moreOfMine ? <div className="ahead"><Btn onClick={finish}>Finish here</Btn></div>
+            : through && !yours && !moreOfMine && !v.cue ? <div className="ahead"><Btn onClick={finish}>Finish here</Btn></div>
             : through && !yours && moreOfMine && untilMine(b.scene.items, v.at, me) > 2 ? <div className="ahead"><Btn onClick={skipToMine}>Skip to my next line</Btn></div>
             : null}
         <div className="transport">
@@ -246,7 +250,7 @@ function Feedback({ r, build }: { r: Result; s: Session; build: boolean }) {
   )
 }
 
-function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Map<string, LineProgress>; onBack: () => void }) {
+function Results({ b, v, progress, lost, onBack }: { b: Booking; v: View; progress: Map<string, LineProgress>; /** The marks couldn't be saved. */ lost: boolean; onBack: () => void }) {
   const { start, wait, sheet } = useStart(b.play.id)
   const last = new Map(v.results.map(r => [r.line.id, r]))
   // Missed cues come round until they're right, so the last go would always score well. The first go is the one that counts.
@@ -277,6 +281,7 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
         <h1>{score >= 100 && !prompts ? 'Word perfect.' : missed.length ? `${plural(missed.length, 'line')} to tidy up` : 'Nearly word perfect. Nothing to go over.'}</h1>
         <p>{plural(all.length, 'line')} marked{prompts ? `, ${plural(prompts, 'prompt')}` : ''}.{b.title === b.scene.title && ` ${b.title}.`}</p>
         {firsts && missed.length > 0 && <p>That’s your first go at each cue.{allFine && ' You had them all by the end.'}</p>}</div>
+      {lost && <Note kind="warn">These marks couldn’t be saved, so they won’t count towards what you’ve learned. This device may be out of room.</Note>}
       <div className="row">
         {missed.length > 0 && <StartDrill play={b.play} lines={missed.map(r => ({ scene: home(r.line), line: r.line }))} title="Lines to tidy up" kind="main">Go over those now</StartDrill>}
         <Btn icon="again" kind={missed.length ? 'plain' : 'main'} disabled={wait} onClick={() => void start(againConfig, !b.listener)}>Run it again</Btn>

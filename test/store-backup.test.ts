@@ -83,7 +83,7 @@ describe('a copy for the cast', () => {
   it('replaces script and voices but keeps the part and progress of whoever opens it', async () => {
     const recast = play({ title: 'Second go', characters: play().characters.map(c => ({ ...c, voice: voice('new') })) })
     const out = await pack(recast)
-    await savePlay(play({ me: ['c2'], updatedAt: 999, characters: play().characters.map(c => ({ ...c, voice: voice('old', true) })) }))
+    await savePlay(play({ me: ['c2'], received: true, updatedAt: 999, characters: play().characters.map(c => ({ ...c, voice: voice('old', true) })) }))
     await saveProgress('p1', prog('l3', go(7)))
     const p = await importFile(out.blob)
     expect([p.me, p.title, p.characters.map(c => c.voice?.voiceId)]).toEqual([['c2'], 'Second go', ['new', 'new']])
@@ -138,13 +138,13 @@ describe('importing a play that is already here', () => {
     await importFile(file(wrap(play(), { progress: [prog('l2', go(1))] })))
     expect((await getProgress('p1')).get('l2')!.attempts).toHaveLength(3)
   })
-  it('keeps voices chosen by hand, whichever script is newer', async () => {
+  it('keeps voices chosen by hand, the newer where both were', async () => {
     const cast = (a?: CastVoice, b?: CastVoice) => play().characters.map((c, i) => ({ ...c, voice: [a, b][i] }))
     for (const updatedAt of [1, 999]) {
       await wipe()
       await savePlay(play({ characters: cast(voice('mine', true), voice('auto')), me: ['c2'] }))
       const p = await importFile(file(wrap(play({ updatedAt, title: 'Other', characters: cast(voice('theirs', true), voice('picked', true)) }))))
-      expect(p.characters.map(c => c.voice?.voiceId)).toEqual(['mine', 'picked'])
+      expect(p.characters.map(c => c.voice?.voiceId)).toEqual([updatedAt === 999 ? 'theirs' : 'mine', 'picked'])
       expect(p.title).toBe(updatedAt === 999 ? 'Other' : 'The Lamp: A Play')
       expect(p.me).toEqual(['c2'])
     }
@@ -221,7 +221,7 @@ describe('nothing worked for or paid for is lost when two copies meet', () => {
     expect(mergePlays(mine, theirs, true).notes?.map(n => n.id)).toEqual(['open', 'secret', 'ticked'])
   })
   it('gives an actor the director’s newest list', () => {
-    expect(mergePlays({ ...play(), notes: [note('old')] }, { ...play(), notes: [note('new')] }, true).notes?.map(n => n.id)).toEqual(['new'])
+    expect(mergePlays({ ...play(), received: true, notes: [note('old')] }, { ...play(), notes: [note('new')] }, true).notes?.map(n => n.id)).toEqual(['new'])
   })
   it('keeps notes the newer copy never had', () => {
     const mine = { ...play(), notes: [note('here')] }, theirs = { ...play(), updatedAt: play().updatedAt + 9 }
@@ -249,7 +249,7 @@ describe('changes on both sides', () => {
     setKeys({ elevenlabs: 'k' })
     await importFile(file(cast(play())))
     await savePlay({ ...(await getPlay('p1'))!, me: ['c2'], updatedAt: 9999 })
-    const p = await importFile(file(cast({ ...says('Quite different now.'), updatedAt: 50 })))
+    const p = await importFile(file(cast({ ...says('Quite different now.'), updatedAt: play().updatedAt + 50 })))
     expect(p.me).toEqual(['c2'])
     expect(JSON.stringify(p.scenes)).toContain('Quite different now.')
   })

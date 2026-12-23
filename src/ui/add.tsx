@@ -51,7 +51,7 @@ export function Add() {
         const fresh = !before.has(play.id), was = named(myParts(play).map(c => c.name))
         if (fresh && play.me) { delete play.me; await savePlay(play) }
         if (!here.current) return
-        if (fresh || !play.me?.length) return setStep({ at: 'who', play, warnings: [], was })
+        if (fresh || (!play.me?.length && play.view !== 'director')) return setStep({ at: 'who', play, warnings: [], was })
         return warned ? setStep({ at: 'opened', play }) : go(playPath(play.id), true)
       }
       setStep({ at: 'reading', message: 'Opening the script', fraction: .05 })

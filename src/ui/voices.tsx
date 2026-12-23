@@ -56,6 +56,8 @@ export function useCasting(play: Play | undefined, update: Update) {
       const from = again ? { ...play, characters: play.characters.map(c => (c.voice?.chosen ? c : { ...c, voice: undefined })), narrator: play.narrator.voice?.chosen ? play.narrator : { ...play.narrator, voice: undefined } } : play
       const r = await castPlay(from, kit.client, p => setBusy(`Finding voices: ${p.done} of ${p.total}`))
       if (r.problem && ['bad-key', 'network'].includes(r.problem.kind)) setProblem(r.problem.message)
+      // Voices that suit them are not worth losing to a bad moment at ElevenLabs.
+      else if (r.problem && again) setProblem(`${r.problem.message} Everyone keeps the voice they had.`)
       else {
         await update(p => castAround(p, r))
         if (r.problem) setProblem(`${r.problem.message} I used a standard set of voices for now.`)
@@ -245,7 +247,7 @@ function Picker({ play, id, name, brief, voice, update, onClose }: { play: Play;
   const [list, setList] = useState<CastVoice[]>()
   const [problem, setProblem] = useState('')
   const [playing, setPlaying] = useState('')
-  const current = (): VoiceBrief => ({ ...want, traits: traits.split(',').map(t => t.trim()).filter(Boolean).slice(0, 8) })
+  const current = (): VoiceBrief => ({ ...want, accent: want.accent?.slice(0, 200), traits: traits.split(',').map(t => t.trim().slice(0, 200).trim()).filter(Boolean).slice(0, 8) })
   /** Slow answers to an earlier search, or a sample still loading when the sheet closes, are dropped. */
   const search = useRef(0), sample = useRef(0)
   async function look(q = query) {

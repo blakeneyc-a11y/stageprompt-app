@@ -12,16 +12,26 @@ const HOP = .01, BANDS = 18
 type Span = { from: number; to: number }
 
 const wordsOf = (plain: string) => plain.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []
+/** Short enough that a voice may say it twice. */
+export const isShort = (plain: string) => { const n = wordsOf(plain).length; return n > 0 && n <= 5 }
+const NEIGHBOURS = new Set('iI ea Ie oO uo ua oa AY Ae AI Ai UO uU ia uI ue YI'.split(' ').flatMap(p => [p, p[1] + p[0]]))
+const near = (a: string, b: string) => a === b || NEIGHBOURS.has(a + b)
+/** The vowels on either side of every place a line could be split in two. */
+const halves = (w: string[]) => { const v = w.map(x => sound(x).match(/[iIAeaYuoOU]/g)?.join('') ?? ''); return v.slice(1).map((_, i) => [v.slice(0, i + 1).join(''), v.slice(i + 1).join('')] as const) }
+/** "Oh, no", "Who? You?", "Come on. Hold on.": the two halves of the line rhyme, and a rhyme sounds much like the same thing twice. */
+const rhymes = (w: string[]) => halves(w).some(([a, b]) => a.length === b.length && [...a].filter((c, i) => near(c, b[i])).length * 2 >= a.length)
+/** Halves that share a vowel need a closer look at the clip. */
+export const echoes = (line: string) => halves(wordsOf(line)).some(([a, b]) => [...a].some(c => [...b].some(d => near(c, d))))
 /** Lines this short, and only when no part of them sounds like the rest: in "Oh, no" or "Come on, come on" two goes that sound alike are the line. */
 export function mayDouble(plain: string): boolean {
   const w = wordsOf(plain)
   // "Papa" is the same sound twice to begin with.
   if (w.length === 1) return !/\p{L}-\p{L}/u.test(plain) && !/^(\p{L}{2,4})\1$|^m[ao]mm?a$|^p[ao]pp?a$/u.test(w[0])
-  return w.length > 1 && w.length <= 5 && w.slice(1).every((x, i) => x !== w[i] && alike(sound(w.slice(0, i + 1).join('')), sound(w.slice(i + 1).join(''))) < .5)
+  return w.length > 1 && w.length <= 5 && w.slice(1).every((x, i) => x !== w[i] && alike(sound(w.slice(0, i + 1).join('')), sound(w.slice(i + 1).join(''))) < .5) && !rhymes(w)
 }
 
-/** Where to stop, in seconds, if the same words come twice. `words` is how many the line has. */
-export function secondGo(x: Float32Array, rate: number, words = 1): number | undefined {
+/** Where to stop, in seconds, if the same words come twice. `words` is how many the line has; `careful` when parts of it echo each other. */
+export function secondGo(x: Float32Array, rate: number, words = 1, careful = false): number | undefined {
   const hop = Math.round(rate * HOP), frames = Math.floor(x.length / hop)
   const db = new Float32Array(frames)
   let peak = -100
@@ -48,7 +58,7 @@ export function secondGo(x: Float32Array, rate: number, words = 1): number | und
     const la = a.to - a.from, lb = b.to - b.from
     return la >= 12 && lb >= 12 && la / lb <= 2 && lb / la <= 2 && distance(look.slice(a.from, a.to), look.slice(b.from, b.to)) < ALIKE
   }
-  if (words > 1) return wholeTwice(bursts, look, loud, words)
+  if (words > 1) return wholeTwice(bursts, look, loud, words, careful)
   // A sigh or a laugh may come first, so the pair can start at any burst, and a long word may be several bursts.
   for (let at = 0; at < bursts.length - 1; at++) for (let n = 1; at + 2 * n <= bursts.length; n++) {
     const a = { from: bursts[at].from, to: bursts[at + n - 1].to }, b = { from: bursts[at + n].from, to: bursts[at + 2 * n - 1].to }
@@ -65,7 +75,7 @@ export function secondGo(x: Float32Array, rate: number, words = 1): number | und
 }
 
 /** A few words said twice fill the clip with two halves that match from end to end, with the longest breath between them. */
-function wholeTwice(all: Span[], look: Float32Array[], loud: (s: Span) => number, words: number): number | undefined {
+function wholeTwice(all: Span[], look: Float32Array[], loud: (s: Span) => number, words: number, careful: boolean): number | undefined {
   const top = Math.max(...all.map(loud)), said = all.filter(s => loud(s) > top - 20)
   let best: { d: number; end: number } | undefined
   for (let k = 1; k < said.length; k++) {
@@ -74,7 +84,7 @@ function wholeTwice(all: Span[], look: Float32Array[], loud: (s: Span) => number
     if (Math.min(la, lb) < 14 * words || la / lb > 1.7 || lb / la > 1.7) continue
     if (said.slice(1).some((s, i) => i + 1 !== k && s.from - said[i].to > gap)) continue
     const d = distance(look.slice(a.from, a.to), look.slice(b.from, b.to))
-    if (d < ALIKE_PHRASE && (!best || d < best.d)) best = { d, end: Math.min(b.from - 2, a.to + 12) * HOP }
+    if (d < ALIKE_PHRASE && (!best || d < best.d) && !(careful && worst(look.slice(a.from, a.to), look.slice(b.from, b.to)) > .18)) best = { d, end: Math.min(b.from - 2, a.to + 12) * HOP }
   }
   return best?.end
 }
@@ -122,6 +132,25 @@ export function distance(a: Float32Array[], b: Float32Array[]): number {
   return row[b.length] / (a.length + b.length)
 }
 
+/** The least alike tenth of a second when the two are laid side by side. Another consonant shows up here, however well the vowels match. */
+function worst(a: Float32Array[], b: Float32Array[]): number {
+  const w = b.length + 1, sum = new Float64Array((a.length + 1) * w).fill(Infinity), from = new Uint8Array(sum.length), cost = new Float32Array(sum.length)
+  sum[0] = 0
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    let dot = 0
+    for (let k = 0; k < BANDS; k++) dot += a[i - 1][k] * b[j - 1][k]
+    const c = 1 - dot, at = i * w + j, both = sum[at - w - 1] + 2 * c, one = sum[at - w] + c, other = sum[at - 1] + c
+    cost[at] = c
+    sum[at] = Math.min(both, one, other)
+    from[at] = sum[at] === both ? 0 : sum[at] === one ? 1 : 2
+  }
+  const along: number[] = []
+  for (let i = a.length, j = b.length; i && j;) { const at = i * w + j; along.push(cost[at]); if (from[at] !== 2) i--; if (from[at] !== 1) j-- }
+  let most = 0
+  for (let i = 0; i + 10 <= along.length; i++) most = Math.max(most, along.slice(i, i + 10).reduce((p, q) => p + q, 0) / 10)
+  return most
+}
+
 function fft(re: Float32Array, im: Float32Array) {
   const n = re.length
   for (let i = 1, j = 0; i < n; i++) {
@@ -158,7 +187,7 @@ export async function oneGo(clip: Blob, plain: string, onFail?: () => void): Pro
     const Ctx = globalThis.OfflineAudioContext ?? (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
     if (!Ctx) return clip
     const buf = await new Ctx(1, 1, 44100).decodeAudioData(await clip.arrayBuffer()), x = buf.getChannelData(0)
-    const end = buf.duration < 8 ? secondGo(x, buf.sampleRate, wordsOf(plain).length) : undefined
+    const end = buf.duration < 8 ? secondGo(x, buf.sampleRate, wordsOf(plain).length, echoes(plain)) : undefined
     return end === undefined ? clip : wav(x.slice(0, Math.round(end * buf.sampleRate)), buf.sampleRate)
   } catch { onFail?.(); return clip }
 }

@@ -2,7 +2,7 @@
 import type { CastVoice, Item, LineItem, Play, Settings, VoiceBrief, VoiceModel } from '../core/types'
 import { DEFAULT_SETTINGS, isLine, isMine, spoken } from '../core/types'
 import { asStaged } from '../core/practice'
-import { mayDouble, oneGo } from './onetake'
+import { isShort, mayDouble, oneGo } from './onetake'
 import { DEFAULT_SPEECH, VoiceError, type SpeechSettings, type VoiceClient } from './elevenlabs'
 
 /** Where clips are kept. src/store/db.ts provides this. */
@@ -276,7 +276,7 @@ export function planScene(
         // The words around it help the voice find the sense: the cue before, the rest of the line after.
         const before = parts.slice(0, i).filter(x => x.by === 'actor' && x.plain).at(-1)?.plain ?? cue
         // A few words with text around them is what the voices tend to say twice. They have their acting note to go by.
-        if (mayDouble(spoken(item))) return add(p, item, item.who, {})
+        if (isShort(spoken(item))) return add(p, item, item.who, {})
         const after = parts.slice(i + 1).find(x => x.by === 'actor' && x.plain)?.plain
         add(p, item, item.who, {
           ...(before && { previousText: before.slice(-300) }), ...(after && { nextText: after.slice(0, 300) }),
@@ -401,6 +401,12 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
     },
 
     async buyAll(plan, onProgress, signal) {
+      // Paid for while the device was full. There may be room now.
+      const holding = new Map(plan.map(p => [p.key, p]))
+      for (const [key, clip] of [...unsaved]) {
+        const p = holding.get(key)
+        if (p && await store.putAudio(key, clip, { chars: p.chars, playId: p.playId }).catch(() => false)) unsaved.delete(key)
+      }
       const have = await store.audioKeys().catch(() => new Set<string>())
       const todo = distinct(plan).filter(p => !have.has(p.key) && !unsaved.has(p.key))
       const result: BuyResult = { bought: 0, credits: 0, failed: [] }

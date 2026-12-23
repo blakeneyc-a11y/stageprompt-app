@@ -201,7 +201,9 @@ function docxLines(doc: Node): TextLine[] {
     const rows: Run[][] = [[]]
     for (const r of rs) r.t.split('\n').forEach((t, k) => { if (k) rows.push([]); rows.at(-1)!.push({ ...r, t }) })
     for (const row of rows) {
-      const text = row.map(r => r.t).join('').replace(/\s*\t\s*/g, '\t').replace(/[ \u00a0]+/g, ' ').trim()
+      const text = row.map(r => r.t).join('').replace(/\s*\t\s*/g, '\t').trim()
+        // Names lined up with spaces, as on a typewriter.
+        .replace(/^([^\t]{1,30}?)[ \u00a0]{3,}(?=\S)/, '$1\t').replace(/[ \u00a0]+/g, ' ')
       if (!text) { gap = true; continue }
       if (weight > 3000 && gap) { page++; weight = 0 }
       const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
@@ -338,7 +340,7 @@ async function pdfShape(bytes: Uint8Array, pages: number): Promise<{ scanned: bo
 function leadOf(runs: { t: string; face: string; italic?: boolean; bold?: boolean }[]): string | undefined {
   const end = runs.findIndex(r => r.face !== runs[0].face)
   // "(singing) One for the baker" and "Hm. (She writes.)" change face too, but the change is the direction's.
-  if (end <= 0 || /^\s*[([]/.test(runs[0].t) || /^\s*[([]/.test(runs[end].t) || (!runs[0].bold && !runs[0].italic && runs[end].italic)) return undefined
+  if (end <= 0 || /^\s*[([]/.test(runs[0].t) || (/^\s*[([]/.test(runs[end].t) && !runs[0].bold) || (!runs[0].bold && !runs[0].italic && runs[end].italic)) return undefined
   const text = runs.slice(0, end).map(r => r.t).join('').replace(/\s+/g, ' ').trim()
   return text.length <= 40 ? text : undefined
 }

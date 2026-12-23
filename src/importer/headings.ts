@@ -1,10 +1,10 @@
 /** Lines that are neither speech nor direction: acts, scenes, endings. */
 
 const COUNT = 'ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE|THIRTEEN|FOURTEEN|FIFTEEN|SIXTEEN|SEVENTEEN|EIGHTEEN|NINETEEN|TWENTY'
-const ORDINAL = 'FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|LAST|FINAL'
+const ORDINAL = 'FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|LAST|FINAL|PREMIER|PREMIÈRE|DEUXIÈME|TROISIÈME|QUATRIÈME|CINQUIÈME|PRIMER[OA]?|SEGUND[OA]|TERCER[OA]?|ERSTER?|ZWEITER?|DRITTER?|PRIM[OA]|SECOND[OA]|TERZ[OA]'
 const NUM = `(?:${COUNT}|[IVXL]+|\\d{1,3}[A-Z]?)`
-const ACT = new RegExp(`^(?:THE\\s+)?(?:(?:ACT|PART|EPISODE)\\s+(?:THE\\s+)?(?:${NUM}|${ORDINAL})|(?:${ORDINAL})\\s+(?:ACT|PART|EPISODE))(?=$|[\\s.:,;(\\-–—\\t])`, 'i')
-const SCENE = new RegExp(`^(?:THE\\s+)?(?:(?:SCENE|SC\\.|TABLEAU)\\s+(?:THE\\s+)?(?:${NUM}|${ORDINAL})|(?:${ORDINAL})\\s+(?:SCENE|TABLEAU))(?=$|[\\s.:,;(\\-–—\\t])`, 'i')
+const ACT = new RegExp(`^(?:THE\\s+)?(?:(?:ACTE|ACTO|ACT|AKT|ATTO|PART|EPISODE)\\s+(?:THE\\s+)?(?:${NUM}|${ORDINAL})|(?:${ORDINAL})\\s+(?:ACTE|ACTO|ACT|AKT|ATTO|PART|EPISODE))(?=$|[\\s.:,;(\\-–—\\t])`, 'i')
+const SCENE = new RegExp(`^(?:THE\\s+)?(?:(?:SCENE|SCÈNE|ESCENA|SZENE|SCENA|SC\\.|TABLEAU)\\s+(?:THE\\s+)?(?:${NUM}|${ORDINAL})|(?:${ORDINAL})\\s+(?:SCENE|SCÈNE|ESCENA|SZENE|SCENA|TABLEAU))(?=$|[\\s.:,;(\\-–—\\t])`, 'i')
 const NAMED = /^(?:THE\s+)?(?:PROLOGUE|EPILOGUE|INTERLUDE|INDUCTION|ENTR['’]?ACTE)\b/i
 const SLUG = /^(?:\d+[A-Z]?\.?\s+)?(?:INT|EXT|INT\.?\/EXT|I\/E)[.\s/]\s*\S/
 
@@ -51,7 +51,7 @@ export function headingOf(line: string): Heading | undefined {
 }
 
 /** "Act One" and "ACT ONE" and "Act I", but not "Act one of these days". */
-const wellFormed = (s: string) => s.split(' ').filter(w => !/^the$/i.test(w)).every(w => /^[\p{Lu}\d]/u.test(w))
+const wellFormed = (s: string) => s.split(' ').filter(w => !/^the$/i.test(w)).every(w => /^[\p{Lu}\d]/u.test(w) || /^(?:premi|deuxi|troisi|quatri|cinqui|primer|segund|tercer|prim[ao]$|second[ao]$|terz)/.test(w))
 
 export const isEnding = (t: string) =>
   /^\W*(?:THE\s+)?(?:END|FINIS|FIN)(?:\s+OF\s+(?:THE\s+)?(?:PLAY|SCRIPT|SHOW|MUSICAL|SCREENPLAY))?\W*$/i.test(t.trim())

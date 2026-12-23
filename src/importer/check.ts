@@ -203,7 +203,7 @@ function fill(a: string[], a0: number, a1: number, b: string[], b0: number, b1: 
   while (a0 < a1 && b0 < b1 && a[a0] === b[b0]) map[a0++] = b0++
   while (a0 < a1 && b0 < b1 && a[a1 - 1] === b[b1 - 1]) map[--a1] = --b1
   const n = a1 - a0, m = b1 - b0
-  if (!n || !m) return
+  if (n <= 0 || m <= 0) return
   if (n * m > 4_000_000) {
     // Two long stretches with nothing in common: a greedy pass is enough to tell that.
     for (let i = a0, j = b0; i < a1; i++) {

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { asStaged, myLines, pickCues, sceneStats, status } from '../core/practice'
 import type { Help, LineItem, LineProgress, Mode, Play, Scene } from '../core/types'
-import { isLine, isMine } from '../core/types'
+import { isLine, isMine, spoken } from '../core/types'
 import { audioKeys } from '../store/db'
 import { setSettings, settingsFor } from '../store/settings'
 import { pickEngine } from '../voice/listen'
@@ -14,9 +14,9 @@ import { gel } from './gels'
 import { go, playPath, plural, useKeys, usePlay, useSettings, useSettingsFor, useWakeLock, voiceKit } from './hooks'
 import { useCredits } from './credits'
 import { arrows, Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
-import { Gone } from './play'
+import { Gone, NoSection } from './play'
 import { findPlace, sectionKey, speechKey, type Found } from './resume'
-import { book, setTypingNow, type Request } from './theatre'
+import { book, deaf, setTypingNow, typingNow, type Request } from './theatre'
 import { useBeingCast, useCasting } from './voices'
 import { ItemText } from './words'
 
@@ -102,7 +102,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
   if (data === undefined) return <div className="page"><p className="muted">Opening…</p></div>
   if (!data || !play) return <Gone />
   const n = play.scenes.findIndex(s => s.id === sceneId), scene = play.scenes[n]
-  if (!scene) return <Gone />
+  if (!scene) return <NoSection id={id} />
   if (data.play.view === 'director') return <DirectorScene key={sceneId} play={{ ...data.play, me: undefined }} scene={scene} update={update} />
   const me = myParts(play)[0]
   const t = sceneStats(scene, play.me, data.progress), mine = myLines(scene, play.me)
@@ -111,6 +111,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
   const found = findPlace(play, scene, sectionKey(scene, m.mode))
   const begin = (from?: Found) => void start(plan(play, scene, m.mode, how, data.progress, from))
   const icon = m.mode === 'listen' ? 'play' : 'mic', busy = finding ? 'Finding voices…' : wait ? 'Waiting for the microphone…' : ''
+  const mute = m.mode === 'listen' && silent(scene, settings.readDirections)
   const move = (d: number) => { const s = play.scenes[n + d]; if (s) go(playPath(id, `scene/${encodeURIComponent(s.id)}`), true) }
   return (
     <div className="page" style={{ '--gel': gel(me?.colour) } as CSSProperties}>
@@ -125,7 +126,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
       <ul className="modes" role="radiogroup" aria-label="How to rehearse" onKeyDown={arrows}>
         {MODES.filter(x => mine.length || x.mode === 'listen').map(x => (
           <li key={x.mode}>
-            <button type="button" role="radio" aria-checked={m.mode === x.mode} tabIndex={m.mode === x.mode ? 0 : -1} onClick={() => setHow({ mode: x.mode })}><Icon name={x.icon} size={26} /><b>{x.name}</b><span>{m.mode === x.mode ? x.what : x.short}</span></button>
+            <button type="button" role="radio" aria-checked={m.mode === x.mode} tabIndex={m.mode === x.mode ? 0 : -1} onClick={() => setHow({ mode: x.mode })}><Icon name={x.icon} size={26} /><b>{x.name}</b><span>{!mine.length ? 'Hear the whole section. Good for getting to know the play, or on the bus.' : m.mode === x.mode ? x.what : x.short}</span></button>
             {m.mode === x.mode && (
               <div className="opts">
                 {x.mode === 'run' && <><Segmented<Help> label="How much of your lines to show" value={how.help} onChange={help => setHow({ help })} options={[{ v: 'full', t: 'All my words' }, { v: 'initials', t: 'First letters' }, { v: 'hidden', t: 'Nothing' }]} />
@@ -141,9 +142,10 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
       <div className={`startbar ${found ? 'two' : ''}`}>
         {/* In Cues the words would give the answer away. */}
         {found && <Btn kind="main" icon={icon} disabled={!!busy} onClick={() => begin(found)}>{busy || (m.mode === 'cues' ? `Carry on, ${plural(found.left, 'line')} to go` : `Carry on from “${found.words}”`)}</Btn>}
-        <Btn kind={found ? 'plain' : 'main'} icon={found ? 'again' : icon} disabled={!!busy} onClick={() => begin()}>{found ? 'Start over' : busy || m.go}</Btn>
+        <Btn kind={found ? 'plain' : 'main'} icon={found ? 'again' : icon} disabled={!!busy || mute} onClick={() => begin()}>{found ? 'Start over' : busy || m.go}</Btn>
         <Btn onClick={() => setReading(!reading)}>{reading ? 'Hide the script' : 'Read the script'}</Btn>
       </div>
+      {mute && <p className="muted">{MUTE}</p>}
       {sheet}
       <ActorNotes play={play} ids={play.me ?? []} sceneId={sceneId} />
       <Ready play={play} items={scene.items} includeMe={m.mode === 'listen' && !how.gap} />
@@ -151,6 +153,10 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
     </div>
   )
 }
+
+/** Nobody speaks in it, so with the directions off there would be nothing to hear. */
+export const silent = (scene: Scene, directions: boolean) => !directions && !scene.items.some(i => isLine(i) && spoken(i))
+export const MUTE = 'Nobody speaks in this one. Turn on “Read the stage directions” to hear it.'
 
 /** What the voices for this will cost, and a way to get them all in before going somewhere without signal. */
 export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play; items: Scene['items']; includeMe: boolean; onChange?: () => void; onBusy?: (yes: boolean) => void }) {
@@ -160,9 +166,10 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
   const [said, setSaid] = useState('')
   const [ctl, setCtl] = useState<AbortController>()
   useWakeLock(!!going)
-  // Credits shouldn't go on being spent with no Stop button in sight.
-  useEffect(() => () => ctl?.abort(), [ctl])
-  const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe])
+  const finding = useBeingCast(play.id)
+  const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe]), which = useMemo(() => plan.map(p => p.key).join('\n'), [plan])
+  // Credits shouldn't go on being spent with no Stop button in sight, nor on a voice that has just been changed.
+  useEffect(() => () => ctl?.abort(), [ctl, which])
   useEffect(() => { audioKeys().then(setHave, () => setHave(new Set())) }, [going === undefined])
   const credits = useCredits(), left = typeof credits === 'object' ? credits.left : undefined
   if (!keys.elevenlabs || !have || !plan.length || plan.some(p => !p.voice)) return null
@@ -177,8 +184,8 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
   return (
     <div className="readybox">
       {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
-        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn onClick={() => void make()}>Record them now</Btn></>
-        : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && pickEngine(settings, true) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}</p>}
+        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn disabled={finding} onClick={() => void make()}>{finding ? 'Finding voices…' : 'Record them now'}</Btn></>
+        : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && !typingNow() && pickEngine(settings, !deaf()) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}</p>}
       {said && <Note kind="warn">{said}</Note>}
     </div>
   )

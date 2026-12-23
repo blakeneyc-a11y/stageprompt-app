@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mayDouble, oneGo, secondGo, wav } from '../src/voice/onetake'
+import { echoes, mayDouble, oneGo, secondGo, wav } from '../src/voice/onetake'
 
 const RATE = 16000
 /** A voiced sound whose resonances slide from one pair to another, which is roughly what a vowel does. */
@@ -37,7 +37,7 @@ describe('a word said twice', () => {
     expect(secondGo(hush(1), RATE)).toBeUndefined()
   })
   it('only looks at short lines, and never at ones that repeat themselves', () => {
-    expect(['Why?', 'Right here.', 'Who was that man?'].map(mayDouble)).toEqual([true, true, true])
+    expect(['Why?', 'Right here.', 'I found him outside.'].map(mayDouble)).toEqual([true, true, true])
     expect(['Mm-hm.', 'No. No.', 'Come on, come on.', 'Knock knock.', 'One two three four five six.', ''].map(mayDouble)).toEqual([false, false, false, false, false, false])
   })
   it('cuts a couple of words said twice, and leaves them alone said once', () => {
@@ -71,4 +71,8 @@ describe('a laugh before the word', () => {
     const why = word(.4, 120, ...WHY), breath = sigh.map(v => v * .1)
     for (const x of [join(why, hush(.3), why, hush(.3), why), join(why, hush(.3), why, hush(.3), breath)]) expect(secondGo(x, RATE)).toBeLessThan(.75)
   })
+})
+it('leaves lines alone whose halves rhyme: cut, they would lose a word', () => {
+  expect(['Oh, no.', 'No, Joe.', 'Who? You?', 'You, too.', 'Come on. Hold on.', 'Go on, Owen.', 'Where? There?'].filter(mayDouble)).toEqual([])
+  expect(['All right. Good night.', 'Bye. Goodbye.', 'Oh, Owen.'].map(l => !mayDouble(l) || echoes(l))).toEqual([true, true, true])
 })

@@ -21,11 +21,15 @@ const DIRECTING = [['sections', 'Running order'], ['here', 'Who’s here'], ['no
 const asActor = (me: string[]) => (p: Play): Play => ({ ...p, me, view: undefined })
 const asDirector = (p: Play): Play => ({ ...p, view: 'director' })
 
+const NOT_SAVED = 'That couldn’t be saved. This device may be out of room.'
+
 export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
   const { data, update } = usePlay(id)
   const casting = useCasting(data?.play, update)
   const [swap, setSwap] = useState(false)
   const [share, setShare] = useState(false)
+  const [lost, setLost] = useState(false)
+  const become = (f: (p: Play) => Play) => { setSwap(false); update(f).then(() => setLost(false), () => setLost(true)) }
   if (data === undefined) return <div className="page"><p className="muted">Opening…</p></div>
   if (!data) return <Gone />
   const { progress } = data, directing = data.play.view === 'director'
@@ -36,7 +40,8 @@ export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
   const tab = TABS.some(([k]) => k === asked) ? asked : 'sections'
   if (!me && !directing) return (
     <div className="page narrow"><header className="top"><IconBtn icon="back" label="Back" onClick={() => go('')} /><h1>Who are you playing?</h1></header>
-      <Who play={play} warnings={[]} onPick={me => void update(asActor(me))} onDirect={() => void update(asDirector)} /></div>
+      {lost && <Note kind="warn">{NOT_SAVED}</Note>}
+      <Who play={play} warnings={[]} onPick={me => become(asActor(me))} onDirect={() => become(asDirector)} /></div>
   )
   const t = overall(play, progress)
   const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
@@ -56,12 +61,13 @@ export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
       <nav className="tabs" aria-label="Play" ref={showTab}>
         {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name || (parts.length > 1 ? 'My parts' : parts[0].name)}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
       </nav>
+      {lost && <Note kind="warn">{NOT_SAVED}</Note>}
       {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
       {casting.problem && tab !== 'cast' && <Note kind="warn">{casting.problem}</Note>}
       {tab === 'cast' ? <Cast play={play} update={update} casting={casting} /> : tab === 'script' ? <Script play={play} progress={progress} update={update} />
         : directing ? (tab === 'here' ? <WhosHere play={play} /> : tab === 'notes' ? <Notes play={play} update={update} /> : <RunSheet play={play} />)
         : tab === 'speeches' ? <Speeches {...data} /> : tab === 'part' ? <MyPart play={play} update={update} /> : <Sections {...data} />}
-      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={me => { void update(asActor(me)); setSwap(false) }} onDirect={() => { void update(asDirector); setSwap(false) }} /></Sheet>}
+      {swap && <Sheet title="Who are you playing?" onClose={() => setSwap(false)}><Who play={play} warnings={[]} onPick={me => become(asActor(me))} onDirect={() => become(asDirector)} /></Sheet>}
       {share && <ShareSheet play={play} onClose={() => setShare(false)} />}
     </div>
   )
@@ -79,6 +85,8 @@ function BackTo({ play, progress }: Loaded) {
   if (!run) return <a className="btn main carry" href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{scene.title}”</span></a>
   return <><Btn kind="main" className="carry" disabled={wait || finding} onClick={() => void start(run)}><Icon name="play" size={18} /><span>Carry on with “{scene.title}”</span></Btn>{sheet}</>
 }
+/** An old address for a section the script no longer has. */
+export const NoSection = ({ id }: { id: string }) => <div className="page narrow"><h1>That section isn’t in the script any more</h1><Btn kind="main" onClick={() => go(playPath(id), true)}>See all the sections</Btn></div>
 export const Gone = () => <div className="page narrow"><h1>That play isn’t on this device</h1><p>If it’s on another one, save it there from the ⋯ menu and add the file here.</p><Btn kind="main" onClick={() => go('')}>Back to your plays</Btn></div>
 
 function Sections({ play, progress }: Loaded) {

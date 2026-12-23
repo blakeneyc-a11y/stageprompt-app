@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { LineProgress, Play } from '../core/types'
-import { relearn, reworded } from '../core/practice'
+import { relearn, reworded, sameScript } from '../core/practice'
 import { getPlay, getProgress, savePlay, saveProgress, audioKeys, getAudio, putAudio } from '../store/db'
 import { getKeys, getSettings, settingsFor, subscribe } from '../store/settings'
 import { createClient, VoiceError } from '../voice/elevenlabs'
@@ -65,7 +65,8 @@ export function usePlay(id: string) {
     const job = saving.catch(() => {}).then(async () => {
       const fresh = await getPlay(id)
       if (!fresh) return
-      const next = { ...change(fresh), updatedAt: Date.now() }
+      const now = Date.now(), edited = change(fresh)
+      const next = { ...edited, updatedAt: now, ...(!sameScript(fresh, edited) && { scriptAt: now }) }
       await savePlay(next)
       for (const f of [...open]) f(next)
       const changed = reworded(fresh, next)

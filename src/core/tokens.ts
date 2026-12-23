@@ -149,7 +149,7 @@ function pieces(t: string, at: number): Piece[] {
     if (!raw) return
     const next = found[i + 1]
     const stutter = stutters && next !== undefined && raw.length <= 2 && next.startsWith(raw)
-    raw = raw.replace(/(\p{L})\1{2,}/gu, '$1').replace(/^([oea])hh$/, '$1h')
+    raw = (/^m{3,}$/.test(raw) ? 'mm' : raw.replace(/^o{3,}(?=h|f|$)/, 'oo')).replace(/(\p{L})\1{2,}/gu, '$1').replace(/^([oea])hh$/, '$1h')
     raw = BARE.get(raw) ?? (raw === 'etc' ? 'etcetera' : raw)
     if (/^\d+(st|nd|rd|th|s)?$/.test(raw)) out.push(one(raw, { num: raw, digits: true, stutter }))
     else out.push(one(raw, { stutter }))

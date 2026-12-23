@@ -194,7 +194,8 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
         if (near >= .64) return { s: 'close', cost: .1 * a + .04 * b }
       }
       const long = a === 1 ? E[i] : b === 1 ? H[j] : null
-      if (long && a + b === 3 && !neg && !long.closed && !long.num && long.raw.length >= 6 && !E[i].neg && !E[i + a - 1].neg && !E[i].num && !E[i + a - 1].num) {
+      // "A mystery" with the "a" dropped is a word left out, not two run together.
+      if (long && a + b === 3 && !shared && !neg && !long.closed && !long.num && long.raw.length >= 6 && !E[i].neg && !E[i + a - 1].neg && !E[i].num && !E[i + a - 1].num) {
         if (alike(x.snd, y.snd) >= .86) return { s: 'close', cost: .2 }
       }
     }

@@ -43,8 +43,8 @@ function brief(v: unknown, where: string): VoiceBrief {
   return {
     gender: oneOf(b.gender, ['female', 'male', 'neutral'], `the gender in ${where}`),
     age: oneOf(b.age, ['child', 'young', 'middle', 'old'], `the age in ${where}`),
-    traits: list(b.traits, 30, `traits in ${where}`).map(t => text(t, 200, `a trait in ${where}`)),
-    ...maybe(b, 'accent', x => text(x, 200, `the accent in ${where}`)),
+    traits: list(b.traits, 30, `traits in ${where}`).map(t => text(typeof t === 'string' ? t.slice(0, 200) : t, 200, `a trait in ${where}`)),
+    ...maybe(b, 'accent', x => text(typeof x === 'string' ? x.slice(0, 200) : x, 200, `the accent in ${where}`)),
     ...maybe(b, 'evidence', x => text(x, 5000, `the evidence in ${where}`)),
   }
 }
@@ -167,7 +167,7 @@ export function cleanPlay(v: unknown): Play {
     ...(p.view === 'director' && { view: 'director' as const }),
     ...(directed.length && { notes: directed }),
     ...(Array.isArray(p.binned) && p.binned.length && { binned: p.binned.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(-1000) }),
-    ...(p.madeWith ? made(p.madeWith) : {}), ...(p.received === true && { received: true }),
+    ...(p.madeWith ? made(p.madeWith) : {}), ...(p.received === true && { received: true }), ...maybe(p, 'copyAt', x => num(x, 0, FAR, 'the date of the copy')), ...maybe(p, 'scriptAt', x => num(x, 0, FAR, 'the date the script was changed')),
     ...maybe(p, 'source', x => {
       const s = obj(x, 'the source')
       return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }

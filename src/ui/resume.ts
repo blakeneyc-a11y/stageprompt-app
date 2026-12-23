@@ -59,7 +59,7 @@ export function findPlace(play: Play, scene: Scene, key: string): Found | undefi
     let from = scene.items.findIndex(i => i.id === p.line)
     if (from < 0) return
     // My own line needs its cue, so go back to what comes before it.
-    if (!key.endsWith('|listen')) for (let i = from; i >= 0; i--) { const x = scene.items[i]; if (isLine(x) && !isMine(x, play.me)) { from = i; break } }
+    if (!key.endsWith('|listen')) for (let i = from; i >= 0; i--) { const x = scene.items[i]; if (isLine(x) && spoken(x) && !isMine(x, play.me)) { from = i; break } }
     if (!from) return
     const x = scene.items[from]
     return { from, words: start(isLine(x) ? spoken(x) : x.text), left: scene.items.length - from, when: p.when }

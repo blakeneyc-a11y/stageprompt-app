@@ -239,6 +239,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       } finally { clearTimeout(slow) }
     }
     await ready()
+    still()
     if (view.phase === 'loading') set({ phase: 'playing' })
     const rate = rateFor(settings.speed, p.pace)
     if (blob) await deps.player.play(blob, { rate })
@@ -259,6 +260,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   /** Waits for the actor. Resolves with what was heard, or typed. */
   async function hearThem(line: LineItem, text: string, r: number, onSpoken?: (ms: number) => void): Promise<string> {
     await steady(r)
+    // Whoever else was waiting out the same pause may have taken the scene elsewhere.
+    check(r)
     hurry = false
     set({ phase: 'yours', partial: '' })
     if (!deps.listener) return new Promise<string>(ok => { typedLine = ok })
@@ -304,6 +307,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const h = hearing
     await sleep(ms)
     await steady(r)
+    check(r)
     return hearing === h ? 'next' : feedback(r)
   }
 
@@ -343,6 +347,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         set({ phase: 'playing' })
         if (settings.readDirections) await perform(item, r)
         else if (isBeat(item.text)) await rest(700, r)
+        check(r)
         continue
       }
       if (!mine(item)) {
@@ -494,8 +499,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
       set({ item: line, before: cue.at(-1), cue: false })
       // Once Next has been pressed, a check that fails is no reason to stop.
       const go = newGo(), said = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e })
-      check(r)
       const g = mark(text, said)
+      // They have pressed something since. What they said still counts.
+      if (r !== run) { if (said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
       if (unclear) { set({ notice: UNCLEAR }); prompted = false; justSaid = line.id; silences = 0; continue }
       if (said) silences = 0
       else if (++silences > 2) return walkedOff()
@@ -535,8 +541,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
         for (;;) {
           go = newGo()
           const said = await hearThem(line, s.text, r)
-          check(r)
           g = mark(s.text, said)
+          if (r !== run) { if (final && said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
           if (said || unclear) silences = 0
           else if (++silences > 2) return walkedOff()
           if (unclear || (said && !g.calledForLine)) break
@@ -573,10 +579,12 @@ export function createSession(cfg: Config, deps: Deps): Session {
   function shareOut(texts: string[], said: string): string[] {
     if (texts.length === 1) return [said]
     const words = said.split(/\s+/).filter(Boolean), [first, ...rest] = texts
-    const whole = texts.reduce((n, t) => n + countWords(t), 0), guess = Math.round(words.length * countWords(first) / whole)
+    // Roughly where, by the words that match exactly, then to the word by marking what lies either side. Marking all of it for every cut would hold the page up for seconds.
+    const guess = roughCut(first, rest.join(' '), words), NEAR = 12
+    const ends = first.split(/\s+/).slice(-NEAR).join(' '), starts = rest.join(' ').split(/\s+/).slice(0, NEAR).join(' ')
     let best = { cut: guess, score: -1 }
-    for (let cut = Math.max(0, guess - 12); cut <= Math.min(words.length, guess + 12); cut++) {
-      const a = mark(first, words.slice(0, cut).join(' ')).score, b = mark(rest.join(' '), words.slice(cut).join(' ')).score
+    for (let cut = Math.max(0, guess - 4); cut <= Math.min(words.length, guess + 4); cut++) {
+      const a = mark(ends, words.slice(Math.max(0, cut - NEAR), cut).join(' ')).score, b = mark(starts, words.slice(cut, cut + NEAR).join(' ')).score
       const score = a + b - Math.abs(cut - guess) * .01
       if (score > best.score) best = { cut, score }
     }
@@ -630,7 +638,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       if (mode === 'build' && stepAt > 0) stepAt--
       else if (drill) { at = Math.max(0, at - 1); stepAt = 0 }
       else {
-        do at = Math.max(0, at - 1); while (at > 0 && !isLine(items[at]))
+        // A line that is only a dash is over at once, so stopping on it would come straight back here.
+        do at = Math.max(0, Math.min(items.length, at) - 1); while (at > 0 && !(isLine(items[at]) && spoken(items[at] as LineItem)))
         if (wholeTurns && items[at] && mine(items[at])) at = turnStart(at)
       }
       launch(main)
@@ -688,6 +697,21 @@ export function saidOnce(said: string, text: string): string {
   const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean), want = plain(text), got = plain(said)
   if (!want.length || want.length > 3 || got.length <= want.length || got.length % want.length || got.some((w, i) => w !== want[i % want.length])) return said
   return said.trim().split(/\s+/).slice(0, want.length).join(' ')
+}
+/** How many of the words said belong to the first speech: the cut that leaves the most words matching, in order, on both sides. Between equals, the one nearest its share. */
+export function roughCut(first: string, rest: string, said: string[]): number {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), list = (s: string) => s.split(/\s+/).map(plain).filter(Boolean)
+  const a = list(first), b = list(rest), h = said.map(plain)
+  /** For each n, how many of `want` turn up in order in the first n of `got`. */
+  const runs = (want: string[], got: string[]) => {
+    let row = new Uint16Array(got.length + 1)
+    for (const w of want) { const next = new Uint16Array(got.length + 1); for (let j = 1; j <= got.length; j++) next[j] = got[j - 1] === w ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]); row = next }
+    return row
+  }
+  const before = runs(a, h), after = runs([...b].reverse(), [...h].reverse()), share = h.length * a.length / Math.max(1, a.length + b.length)
+  let best = 0, most = -1
+  for (let cut = 0; cut <= h.length; cut++) { const n = before[cut] + after[h.length - cut] - Math.abs(cut - share) / (h.length + 1) / 2; if (n > most) { most = n; best = cut } }
+  return best
 }
 const LINE_AT_END = /[\s,.?!…—-]+(line|line please|prompt)[.?!]*$/i
 /** What was still to come when they stopped. */

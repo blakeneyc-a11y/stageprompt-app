@@ -120,6 +120,10 @@ export function recordAttempt(prev: LineProgress | undefined, lineId: string, at
   }
 }
 
+const inPrint = (p: Play) => JSON.stringify([p.title, p.characters.map(c => [c.id, c.name]), p.scenes.map(s => [s.id, s.title, s.items.map(i => [i.id, !!i.cut, isLine(i) ? [i.who, i.segs.map(x => x.k + x.t)] : i.text])])])
+/** Whether the script reads the same: voices, notes and progress aside. */
+export const sameScript = (a: Play, b: Play) => (a.scenes === b.scenes && a.characters === b.characters && a.title === b.title) || inPrint(a) === inPrint(b)
+
 /** Lines whose words are no longer the ones that were learned. New commas don't count. */
 export function reworded(before: Play, after: Play): Set<string> {
   const old = new Map(before.scenes.flatMap(s => s.items).filter(isLine).map(l => [l.id, spoken(l)]))

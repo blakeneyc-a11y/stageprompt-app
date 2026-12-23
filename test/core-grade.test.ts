@@ -259,3 +259,14 @@ describe('hums', () => {
     expect(s('Miss Finch, come in.', 'Ms. Finch, come in')).toBe(100)
   })
 })
+
+describe('small words and hums', () => {
+  const marks = (t: string, said: string) => grade(t, said, { strict: 'word', names: [] })
+  it.each([['I understand.', 'understand', 0], ['Is it a mystery?', 'is it mystery', 2], ['Personally, I find it dull.', 'personally find it dull', 1]])('%s without its little word shows that one as left out', (t, said, i) => {
+    const w = marks(t, said).words
+    expect(w.map(x => x.s)).toEqual(w.map((_, k) => (k === i ? 'missed' : 'ok')))
+  })
+  it.each([['Lovely.', 'Mmm lovely'], ['Mmm.', 'Mm.'], ['Ooo!', 'Ooh'], ['Ooof! Will you go?', 'Oof will you go'], ['Oooh!', 'ooh']])('%s heard as %s is right', (t, said) => expect(marks(t, said).score).toBe(100))
+  it('still takes two words run together', () => expect(marks('Down at a mall.', 'down at amall').words.some(x => x.s === 'missed')).toBe(false))
+})
+

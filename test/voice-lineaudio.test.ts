@@ -265,4 +265,12 @@ describe('when the scene moves on', () => {
     expect(r.stopped?.message).toContain('out of room')
     expect(made).toBeLessThan(4)
   })
+  it('puts away what it had in hand once there is room, without paying again', async () => {
+    let made = 0, room = false
+    const kept = new Set<string>()
+    const audio = createLineAudio({ tts: async () => { made++; return new Blob(['x']) } }, { ...nothing, audioKeys: async () => kept, putAudio: async (k: string) => { if (room) kept.add(k); return room } })
+    await audio.ensure(item(1)); room = true
+    await audio.buyAll([item(1), item(2)])
+    expect([made, kept.size]).toEqual([2, 2])
+  })
 })

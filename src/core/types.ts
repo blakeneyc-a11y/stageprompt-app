@@ -143,6 +143,10 @@ export type Play = {
   madeWith?: Sound & { /** This device's own choice at the time. Once that changes, theirs is what counts. */ when?: Sound }
   /** It came as a copy for the cast, so the next copy's script replaces this one. */
   received?: boolean
+  /** `updatedAt` of the last cast copy taken in, so opening it again, or an older one, doesn't undo what was done here since. */
+  copyAt?: number
+  /** When the script itself was last changed here: words, cuts, who says what. A new voice or mouth doesn't count. */
+  scriptAt?: number
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }
   createdAt: number
   updatedAt: number

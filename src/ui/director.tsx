@@ -8,7 +8,7 @@ import { named, Tile } from './cast'
 import { gel, PLAIN } from './gels'
 import { go, playPath, plural, useSettings } from './hooks'
 import { arrows, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
-import { Ready, useStart } from './scene'
+import { MUTE, Ready, silent, useStart } from './scene'
 import { useBeingCast } from './voices'
 import type { Request } from './theatre'
 import { ItemText } from './words'
@@ -340,8 +340,9 @@ export function DirectorScene({ play, scene: given, update }: { play: Play; scen
         <div className="dr-block dr-go">
           {inIt.length > 0 && <Btn kind="main" icon="talk" disabled={wait || finding || missing.length === inIt.length} onClick={() => void start(liveRun(staged, stagedScene, here), true)}>Run it with who’s here</Btn>}
           {row && missing.length > 0 && <p className="small">{missingWords(play, row)}</p>}
-          <Btn icon="ear" disabled={wait || finding || !stagedScene.items.length} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: settingsFor(play), title: scene.title })}>Hear it read</Btn>
+          <Btn icon="ear" disabled={wait || finding || silent(stagedScene, settings.readDirections)} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: settingsFor(play), title: scene.title })}>Hear it read</Btn>
           <Toggle label="Read the stage directions" hint="In a voice of their own" on={settings.readDirections} onChange={readDirections => setSettings({ readDirections })} />
+          {silent(stagedScene, settings.readDirections) && <p className="small">{MUTE}</p>}
           <Ready play={staged} items={stagedScene.items} includeMe />
         </div>
         {wants.length > 0 && <div className="dr-block"><h2>What each of them wants here</h2><dl className="dr-wants">{wants.map(({ c, want }) => <div key={c.id} style={{ '--gel': gel(c.colour) } as CSSProperties}><dt>{c.name}</dt><dd>{want}</dd></div>)}</dl></div>}

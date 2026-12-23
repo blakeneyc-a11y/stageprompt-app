@@ -6,13 +6,13 @@ import { exportPlay } from '../store/backup'
 import { audioKeys } from '../store/db'
 import { estimate, planScene, type PlanItem } from '../voice/lineaudio'
 import { keysFor } from '../voice/lineaudio'
-import { plural, useKeys, useSettingsFor } from './hooks'
+import { playPath, plural, useKeys, useSettingsFor } from './hooks'
 import { Bar, Btn, Note, Sheet } from './kit'
 import { saveFile, willShare } from './library'
 import { Ready } from './scene'
 
 export const appLink = () => `${location.origin}/`
-const words = (title: string) => `I’m using OffBook to learn lines for ${title}. I’m sending you a file with the script and everyone’s voices in it.
+const words = (title: string, voices: boolean) => `I’m using OffBook to learn lines for ${title}. I’m sending you a file with the script${voices ? ' and everyone’s voices' : ''} in it.
 
 1. Save the file to your phone.
 iPhone: open it, tap Share, then Save to Files.
@@ -44,21 +44,22 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
     } catch (e) { setProblem((e as Error).message) }
     setPack(undefined)
   }
+  const voiced = plan.length - (missing ?? plan.length), uncast = plan.some(p => !p.voice)
   const invite = async () => {
-    const text = words(play.title)
+    const text = words(play.title, voiced > 0)
     try {
       if (navigator.share) return void await navigator.share({ text })
       await navigator.clipboard.writeText(text)
       setSaid('Copied. Paste it into a message to them.')
     } catch (e) { if ((e as Error).name !== 'AbortError') setSaid(text) }
   }
-  const voiced = plan.length - (missing ?? 0)
   return (
     <Sheet title="Share with the cast" onClose={onClose}>
-      <p>They get the script, the voices and every part to choose from. Your scores and your keys aren’t in it, and they don’t need an ElevenLabs account.</p>
+      <p>They get the script{voiced ? ', the voices' : ''} and every part to choose from. Your scores and your keys aren’t in it, and they don’t need an ElevenLabs account.</p>
       <h3>1. Record every voice</h3>
       {missing === undefined ? <p className="muted">Checking…</p>
-        : missing === 0 ? <p>Every line is recorded, yours included.</p>
+        : missing === 0 ? <p>Every line is recorded{play.me?.length ? ', yours included' : ''}.</p>
+        : keys.elevenlabs && uncast ? <p>Not everyone has a voice yet. <a href={`#/${playPath(play.id, 'cast')}`} onClick={onClose}>Open the Cast page</a> and they’ll be given one, then come back here.</p>
         : keys.elevenlabs ? <Ready play={staged} items={items} includeMe onChange={() => { count(); setReady(undefined); setSent(undefined) }} onBusy={setRecording} />
         : <p>{voiced ? `${plural(missing, 'line')} ${missing === 1 ? 'isn’t' : 'aren’t'} recorded yet.` : 'None of the voices are recorded yet.'} Without them the cast hear their own phone’s voice. <a href="#/settings">Add your ElevenLabs key</a> to record them.</p>}
       <h3>2. Send the file</h3>

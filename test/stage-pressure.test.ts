@@ -268,3 +268,80 @@ it('goes on past a line when Next was pressed and the check then fails, or they 
   expect(g.s.view()).toMatchObject({ at: 1, reveal: 0 })
   g.s.stop()
 })
+
+// ---- found by playing scenes at random ----
+
+it('Back from a line that follows a silent one', async () => {
+  const h = hands([L('ada', 'Where were you all night?'), L('ned', 'Out by the pier.'), L('ada', '—'), L('ned', 'Do not look at me like that.')], { from: 3 })
+  h.s.start(); await tick()
+  expect(h.s.view()).toMatchObject({ at: 3, phase: 'yours' })
+  const seen: number[] = []
+  for (let i = 0; i < 4; i++) { h.s.back(); await tick(); seen.push(h.s.view().at) }
+  expect({ seen, heard: h.spokenAloud }).toEqual({ seen: [1, 0, 0, 0], heard: expect.anything() })
+})
+
+const s1 = (items: any[]) => ({ id: 's', title: 'T', items })
+it('Build: Next while the from-memory go is being checked', async () => {
+  const line = L('ned', 'Fetch the long ladder.')
+  const h = hands([line], { mode: 'build', lines: [{ scene: s1([line]), line }] })
+  h.s.start(); await tick()
+  await h.say('Fetch the long ladder'); await h.nap(); await h.say('Fetch the long ladder'); await h.nap()
+  expect(h.s.view().step!.label).toContain('From memory')
+  const late = await h.stopTalking(); expect(h.phase()).toBe('checking')
+  h.s.next(); await late.marks('Fetch the long ladder')
+  expect(h.attempts).toHaveLength(1)
+})
+for (const mode of ['cues', 'build'] as const) for (const how of ['stop', 'pause'] as const) it(`${mode}: ${how} while being checked`, async () => {
+  const line = L('ned', 'Go now.')
+  const h = hands([line], { mode, step: 9, lines: [{ scene: s1([line]), line }] })
+  h.s.start(); await tick()
+  const late = await h.stopTalking(); expect(h.phase()).toBe('checking')
+  h.s[how](); await late.marks('Go now')
+  expect(h.attempts).toHaveLength(1)
+})
+it('run with stopOnSlip: stop while being checked', async () => {
+  const h = hands([L('ned', 'Go now.')], { stopOnSlip: true })
+  h.s.start(); await tick()
+  const late = await h.stopTalking(); h.s.stop(); await late.marks('Go now')
+  expect(h.attempts).toHaveLength(1)
+})
+
+const clip = (t: string) => Object.assign(new Blob([t]), { t })
+/** Clips arrive when told; what plays goes on until stopped. */
+function slow(items: Scene['items'], cfg: Partial<Config> = {}) {
+  const wanted: { text: string; give: () => void }[] = [], log: string[] = []
+  let now: string | undefined, end: (() => void) | undefined
+  const h = hands(items, cfg, {
+    audio: { ensure: p => new Promise(ok => { wanted.push({ text: p.plain, give: () => ok(clip(p.plain)) }) }), prefetch: async () => {} },
+    player: { play: b => { end?.(); now = (b as any).t; log.push(`play ${now}`); return new Promise(ok => { end = () => { end = undefined; now = undefined; ok('ended') } }) }, speak: async () => 'ended', stop() { end?.() }, pause() {}, resume() {} },
+  })
+  return { ...h, wanted, log, playing: () => now }
+}
+it('resume after a pause during fetching, once the words came back as nothing', async () => {
+  const h = slow([L('ned', 'Out by the pier all night.'), L('ada', 'And who was there with you?'), L('ned', 'Nobody at all.')])
+  h.s.start(); await tick()
+  const late = await h.stopTalking()          // said it; Ada's clip is being fetched
+  h.s.pause(); await tick()
+  await late.marks(''); h.wanted[0].give(); await tick()    // no words could be made out; then the clip arrives
+  expect(h.phase()).toBe('paused')
+  h.s.resume(); await tick()
+  expect({ phase: h.phase(), mic: h.listening(), playing: h.playing(), item: (h.s.view().item as any).segs[0].t }).toEqual({ phase: 'yours', mic: true, playing: undefined, item: 'Out by the pier all night.' })
+})
+it('the same, paused in a beat', async () => {
+  const h = slow([L('ned', 'Out by the pier all night.'), D('Beat.'), L('ada', 'And who was there with you?'), L('ned', 'Nobody at all.')])
+  h.s.start(); await tick()
+  const late = await h.stopTalking()
+  await h.nap(2); h.s.pause(); await tick()
+  await h.nap(1); await late.marks('')
+  h.s.resume(); await tick(); await h.nap(5)
+  const v = h.s.view()
+  expect({ phase: h.phase(), mic: h.listening(), at: v.at, item: (v.item as any).segs?.[0].t }).toEqual({ phase: 'yours', mic: true, at: 0, item: 'Out by the pier all night.' })
+})
+it('goes back a line from the end of a section', async () => {
+  const h = hands([L('ada', 'Well?'), L('ned', 'The boat is ready.')])
+  h.s.start(); await tick(); await h.end(); await h.stopTalking()
+  expect(h.phase()).toBe('checking')
+  h.s.next(); await tick(); expect(h.phase()).toBe('checking')
+  h.s.back(); await tick()
+  expect(h.s.view().at).toBe(1)
+})
