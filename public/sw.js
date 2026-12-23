@@ -1,31 +1,44 @@
 // Keeps the app itself on the device so rehearsals work without signal. Never touches scripts, keys or voice traffic.
-const CACHE = 'offbook-app-3'
-// The page and what it needs to open are fetched now, so it works without signal from the first visit on.
-const stock = async () => {
-  const cache = await caches.open(CACHE), page = await fetch('/', { cache: 'no-cache' })
-  if (!page.ok) return
-  const html = await page.clone().text()
+const CACHE = 'offbook-app-4'
+const parts = html => new Set(html.match(/\/assets\/[\w.-]+/g) || [])
+// The page is only kept once everything it needs to open is here too. Until then the last complete version stays put,
+// so a lost connection in the middle of an update can't leave a page that won't open.
+const keep = async page => {
+  const cache = await caches.open(CACHE), html = await page.clone().text(), was = await (await cache.match('/'))?.text()
+  if (html === was) return
+  const need = parts(html), old = parts(was || ''), missing = []
+  if (!need.size) return
+  for (const a of need) if (!(await cache.match(a))) missing.push(a)
+  await cache.addAll(missing)
   await cache.put('/', page)
-  await cache.addAll([...new Set(html.match(/\/assets\/[\w.-]+/g) || [])])
+  // The version before is left for a tab that still has it open. Anything older goes.
+  for (const r of await cache.keys()) { const p = new URL(r.url).pathname; if (p.startsWith('/assets/') && !need.has(p) && !old.has(p)) await cache.delete(r) }
 }
-addEventListener('install', e => { skipWaiting(); e.waitUntil(stock().catch(() => {})) })
+// The first visit is enough to work without signal. If this fails the browser tries again another time, and the worker before carries on.
+addEventListener('install', e => e.waitUntil((async () => {
+  const page = await fetch('/', { cache: 'no-cache' })
+  if (!page.ok) throw new Error('No page')
+  await keep(page)
+  await skipWaiting()
+})()))
 addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k); await clients.claim() })()))
 addEventListener('fetch', e => {
   const u = new URL(e.request.url)
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/el/')) return
   // Built files have their contents in their names, so a copy never goes stale. The page itself is always asked for first.
-  const fixed = u.pathname.startsWith('/assets/')
-  e.respondWith((async () => {
+  const fixed = u.pathname.startsWith('/assets/'), page = e.request.mode === 'navigate' || u.pathname === '/'
+  const answer = (async () => {
     const cache = await caches.open(CACHE)
-    if (fixed) { const hit = await cache.match(e.request); if (hit) return hit }
+    if (fixed) { const hit = await cache.match(e.request); if (hit) return { r: hit } }
     try {
       const r = await fetch(e.request)
-      if (r.ok) await cache.put(e.request.mode === 'navigate' ? '/' : e.request, r.clone()).catch(() => {})
-      return r
+      return { r, copy: r.ok ? r.clone() : undefined }
     } catch (err) {
-      const hit = await cache.match(e.request.mode === 'navigate' ? '/' : e.request)
-      if (hit) return hit
+      const hit = await cache.match(page ? '/' : e.request)
+      if (hit) return { r: hit }
       throw err
     }
-  })())
+  })()
+  e.respondWith(answer.then(a => a.r))
+  e.waitUntil(answer.then(async a => { if (a.copy) await (page ? keep(a.copy) : (await caches.open(CACHE)).put(e.request, a.copy)) }).catch(() => {}))
 })

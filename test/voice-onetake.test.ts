@@ -36,8 +36,20 @@ describe('a word said twice', () => {
     expect(secondGo(join(sigh, hush(.2), word(.4, 120, ...AH)), RATE)).toBeUndefined()
     expect(secondGo(hush(1), RATE)).toBeUndefined()
   })
-  it('only looks at one-word lines', () => {
-    expect(['Why?', 'Mm-hm.', 'No. No.', 'Oh, no.', ''].map(mayDouble)).toEqual([true, false, false, false, false])
+  it('only looks at short lines, and never at ones that repeat themselves', () => {
+    expect(['Why?', 'Right here.', 'Who was that man?'].map(mayDouble)).toEqual([true, true, true])
+    expect(['Mm-hm.', 'No. No.', 'Come on, come on.', 'Knock knock.', 'One two three four five six.', ''].map(mayDouble)).toEqual([false, false, false, false, false, false])
+  })
+  it('cuts a couple of words said twice, and leaves them alone said once', () => {
+    const line = (pitch: number, slow = 1) => join(word(.32 * slow, pitch, ...WHY), hush(.07), word(.3 * slow, pitch * .9, ...EE))
+    const end = secondGo(join(hush(.1), line(120), hush(.45), line(140, 1.2), hush(.2)), RATE, 2)!
+    expect(end).toBeGreaterThan(.75); expect(end).toBeLessThan(1.2)
+    expect(secondGo(join(hush(.1), line(120), hush(.4)), RATE, 2)).toBeUndefined()
+    // A breath between the two words isn't a second go.
+    expect(secondGo(join(word(.35, 120, ...WHY), hush(.5), word(.35, 110, ...EE)), RATE, 2)).toBeUndefined()
+  })
+  it('cuts one word said twice with a hum after it', () => {
+    expect(secondGo(join(word(.4, 120, ...WHY), hush(.3), word(.4, 130, ...WHY), hush(.3), word(.5, 110, ...EE)), RATE)).toBeLessThan(.75)
   })
   it('gives the clip back as it came when this browser can’t open it', async () => {
     const clip = new Blob(['x'])

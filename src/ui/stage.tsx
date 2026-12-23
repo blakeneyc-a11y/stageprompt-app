@@ -111,7 +111,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const segs = useMemo(() => (mine ? mySegs(b.scene.items, item, me, text) : []), [item, text])
   const { moreOfMine } = v, { skipToMine, finish } = s
   const through = b.mode === 'run' || b.mode === 'offbook'
-  const counts = [b.lines && (!v.step || v.total > 1) && `${Math.min(v.at + 1, v.total)} of ${v.total}`, v.step && `step ${v.step.at + 1} of ${v.step.total}`]
+  const counts = [b.lines && (!v.step || v.total > 1) && `${Math.min(v.at + 1, v.total)} of ${v.total}`, v.step && v.step.total > 1 && `step ${v.step.at + 1} of ${v.step.total}`]
 
   useEffect(() => { setTyped('') }, [v.item, v.target])
   const page = useRef<HTMLElement>(null)

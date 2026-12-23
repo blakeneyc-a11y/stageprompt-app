@@ -270,3 +270,13 @@ describe('bugs found in the December check', () => {
     expect(asked[0]).toBe('First.')
   })
 })
+
+it('asks for a line of a few words once in Build, not three times', async () => {
+  const line = L('ned', 'Right here.'), cue = L('ada', 'Where did you find him?')
+  expect(buildSteps('Right here.')).toEqual([{ text: 'Right here.', fade: 1, label: 'From memory, on your cue', whole: true }])
+  const { scene } = make([cue, line])
+  const r = rig([cue, line], ['Right here'], { mode: 'build', lines: [{ scene, line }] })
+  r.s.start(); await done(r)
+  expect(r.log).toEqual(['Where did you find him?', '<Right here>'])
+  expect(r.attempts).toEqual([{ id: line.id, score: 100, prompted: false }])
+})

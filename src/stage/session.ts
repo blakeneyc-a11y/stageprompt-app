@@ -115,6 +115,8 @@ export function namesIn(text: string, play: Play): string[] {
 export type BuildStep = { text: string; fade: number; label: string; whole?: boolean }
 /** Learn a phrase, tie it to the last couple, then the whole thing with fewer and fewer words showing. */
 export function buildSteps(text: string): BuildStep[] {
+  // "Right here." needs no building, and being asked for it three times running feels like a fault.
+  if (countWords(text) <= 3) return [{ text, fade: 1, label: 'From memory, on your cue', whole: true }]
   const bits = chunkSpeech(text)
   const out: BuildStep[] = []
   if (bits.length > 1) bits.forEach((b, i) => {

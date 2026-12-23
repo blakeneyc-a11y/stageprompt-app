@@ -120,7 +120,7 @@ it('stops drilling an empty room', async () => {
   }
 })
 it('gives no credit in Build for a last go that was prompted, and shows it all the second time', async () => {
-  const line = L('ned', 'Fetch the ladder.')
+  const line = L('ned', 'Fetch the long ladder.')
   const h = hands([line], { mode: 'build', lines: [{ scene: { id: 's', title: 'T', items: [line] }, line }] })
   h.s.start(); await tick()
   h.s.next(); await tick(); h.s.next(); await tick()
@@ -128,7 +128,7 @@ it('gives no credit in Build for a last go that was prompted, and shows it all t
   h.s.prompt(); await tick(); await h.end()
   h.s.prompt(); await tick(); await h.end()
   expect(h.s.view().reveal).toBe(2)
-  await h.say('Fetch the ladder')
+  await h.say('Fetch the long ladder')
   expect(h.attempts).toEqual([{ score: 100, prompted: true }])
 })
 it('silences the replay before the microphone opens for another go', async () => {

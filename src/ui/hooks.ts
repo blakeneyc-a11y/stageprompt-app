@@ -14,12 +14,16 @@ export const whenSpent = (f: () => void) => { spent = f }
 
 /** One client per key, shared by every page, so clips under way are never asked for twice. */
 let shared: { key: string; client: ReturnType<typeof createClient>; audio: ReturnType<typeof createLineAudio> } | undefined
+/** Calls out that cost credits. Loading the page afresh would lose what they bring back. */
+let out = 0
+export const paying = () => out > 0
+const paid = <T,>(call: Promise<T>) => { out++; return call.finally(() => { out--; spent() }) }
 export function voiceKit() {
   const key = getKeys().elevenlabs
   if (!key) return undefined
   if (shared?.key !== key) {
     const made = createClient(key)
-    const client = { ...made, tts: (r: Parameters<typeof made.tts>[0]) => made.tts(r).finally(spent), transcribe: (...a: Parameters<typeof made.transcribe>) => made.transcribe(...a).finally(spent) }
+    const client = { ...made, tts: (r: Parameters<typeof made.tts>[0]) => paid(made.tts(r)), transcribe: (...a: Parameters<typeof made.transcribe>) => paid(made.transcribe(...a)) }
     shared = { key, client, audio: createLineAudio(client, { getAudio, putAudio, audioKeys }) }
   }
   return shared

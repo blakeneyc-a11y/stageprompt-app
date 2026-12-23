@@ -1,5 +1,5 @@
 /** An app opened from the Home Screen can sit in the background for days. This moves it on to the newest version. */
-import { readRoute } from './hooks'
+import { paying, readRoute } from './hooks'
 
 const page = () => readRoute(location.hash).page
 /** Pages where nothing half-done is lost by loading afresh. */
@@ -18,5 +18,5 @@ export function keepCurrent(reload = () => location.reload()) {
   if (import.meta.env.DEV) return
   document.addEventListener('visibilitychange', () => void look())
   // Between two pages, never under someone's hands.
-  addEventListener('hashchange', () => { const from = was; was = page(); if (old && CALM.includes(from) && CALM.includes(was)) reload() })
+  addEventListener('hashchange', () => { const from = was; was = page(); if (old && !paying() && CALM.includes(from) && CALM.includes(was)) reload() })
 }

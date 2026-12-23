@@ -53,10 +53,13 @@ const items = [dir('(Night. A lamp.)'), line('nell', 'Who is there?'), line('ned
 const v4 = { voiceModel: 'eleven_v4' as const, readDirections: false }
 
 describe('planScene', () => {
-  it('leaves out my lines and directions, and passes the cue as context', () => {
+  it('leaves out my lines and directions, and passes the cue as context to longer ones', () => {
     const p = planScene(items, play, v4)
     expect(p.map(x => x.text)).toEqual(['Who is there?', '[whispers] Hush. Look.'])
-    expect(p[1]).toMatchObject({ previousText: 'Only me.', characterId: 'nell', plain: 'Hush. Look.', kind: 'line', voiceIndex: 1 })
+    expect(p[1]).toMatchObject({ characterId: 'nell', plain: 'Hush. Look.', kind: 'line', voiceIndex: 1 })
+    // A few words with text around them is what the voices say twice, so only longer lines get any.
+    expect(p[1].previousText).toBeUndefined()
+    expect(planScene([line('ned', 'Only me.'), line('nell', 'Then come in out of the rain.')], play, v4, { includeMe: true })[1].previousText).toBe('Only me.')
   })
   it('includes mine when listening', () => {
     expect(planScene(items, play, v4, { includeMe: true }).map(x => x.voice?.voiceId)).toEqual(['V2', 'V1', 'V2', 'V1'])
@@ -66,7 +69,6 @@ describe('planScene', () => {
     expect(p.map(x => [x.voice?.voiceId, x.text])).toEqual([
       ['N', 'Night. A lamp.'], ['V2', 'Who is there?'], ['N', 'whispers.'], ['V2', '[whispers] Hush.'], ['N', 'She lifts the lamp.'], ['V2', 'Look.'],
     ])
-    expect(p[3].nextText).toBe('Look.')
   })
 })
 
@@ -137,7 +139,7 @@ describe('acting notes', () => {
     expect(at()).toEqual(at('acted'))
     expect(at('acted')[1].key).toBe(at('big')[1].key)
     expect(at('acted')[0].key).not.toBe(at('big')[0].key)
-    expect(at('acted')[0].nextText).toBe('Go on.')
+    expect(planScene([acted('Fine by me. (She sits.) Go on with the story.', '[flat] Fine by me. Go on with the story.')], play, { voiceModel: 'eleven_v4', readDirections: true })[0].nextText).toBe('Go on with the story.')
     expect(planScene([line('nell', '(whispers) Hush.')], play, { ...v4, acting: 'plain' })[0].text).toBe('Hush.')
   })
   it('another take is another clip with another seed; none and 0 are the first', async () => {

@@ -1,19 +1,26 @@
 /**
- * The voices sometimes say a one-word line twice ("Why? Why?"). This listens for that and keeps the first go.
+ * The voices sometimes say a very short line twice ("Why? Why?", "Right here. Right here."). This listens for that and keeps the first go.
  * It works on the clip itself, so ones saved earlier are put right too, with nothing to pay again.
  */
-import { countWords } from '../core/practice'
+import { alike, sound } from '../core/sound'
 
 /** One word has no business coming in two goes, so a rough likeness will do. A sigh and a word are far further apart. */
 const ALIKE = .16
+/** More words, more to compare, so a closer match can be asked for. */
+const ALIKE_PHRASE = .13
 const HOP = .01, BANDS = 18
 type Span = { from: number; to: number }
 
-/** Only a lone word: in "Oh, no" two bursts that sound alike are two words. */
-export const mayDouble = (plain: string) => countWords(plain) === 1
+const wordsOf = (plain: string) => plain.toLowerCase().match(/[\p{L}\p{N}'’]+/gu) ?? []
+/** Lines this short, and only when no part of them sounds like the rest: in "Oh, no" or "Come on, come on" two goes that sound alike are the line. */
+export function mayDouble(plain: string): boolean {
+  const w = wordsOf(plain)
+  if (w.length === 1) return !/\p{L}-\p{L}/u.test(plain)
+  return w.length > 1 && w.length <= 5 && w.slice(1).every((x, i) => x !== w[i] && alike(sound(w.slice(0, i + 1).join('')), sound(w.slice(i + 1).join(''))) < .5)
+}
 
-/** Where to stop, in seconds, if the same words come twice. */
-export function secondGo(x: Float32Array, rate: number): number | undefined {
+/** Where to stop, in seconds, if the same words come twice. `words` is how many the line has. */
+export function secondGo(x: Float32Array, rate: number, words = 1): number | undefined {
   const hop = Math.round(rate * HOP), frames = Math.floor(x.length / hop)
   const db = new Float32Array(frames)
   let peak = -100
@@ -40,18 +47,35 @@ export function secondGo(x: Float32Array, rate: number): number | undefined {
     const la = a.to - a.from, lb = b.to - b.from
     return la >= 12 && lb >= 12 && la / lb <= 2 && lb / la <= 2 && distance(look.slice(a.from, a.to), look.slice(b.from, b.to)) < ALIKE
   }
+  if (words > 1) return wholeTwice(bursts, look, loud, words)
   // A sigh or a laugh may come first, so the pair can start at any burst, and a long word may be several bursts.
   for (let at = 0; at < bursts.length - 1; at++) for (let n = 1; at + 2 * n <= bursts.length; n++) {
     const a = { from: bursts[at].from, to: bursts[at + n - 1].to }, b = { from: bursts[at + n].from, to: bursts[at + 2 * n - 1].to }
     if (!like(a, b)) continue
     // Piece by piece as well, or "ha ha" passes for "ha, why".
     if (n > 1 && bursts.slice(at, at + n).some((s, k) => { const t = bursts[at + n + k]; return distance(look.slice(s.from, s.to), look.slice(t.from, t.to)) > ALIKE })) continue
-    // Two "ha"s are alike too. If something else is said after them at full voice, that is the word, and these were the laugh.
+    // Two short "ha"s are alike too. If something longer is said after them at full voice, that is the word, and these were the laugh.
     let next = at + 2 * n
     while (next + n <= bursts.length && like(a, { from: bursts[next].from, to: bursts[next + n - 1].to })) next += n
-    if (bursts.slice(next).some(s => loud(s) > Math.max(loud(a), loud(b)) - 14)) continue
+    const long = Math.max(...bursts.slice(at, at + 2 * n).map(s => s.to - s.from))
+    if (long < 30 && bursts.slice(next).some(s => s.to - s.from > long * 1.2 && loud(s) > Math.max(loud(a), loud(b)) - 14)) continue
     return Math.min(b.from - 2, a.to + 12) * HOP
   }
+}
+
+/** A few words said twice fill the clip with two halves that match from end to end, with the longest breath between them. */
+function wholeTwice(all: Span[], look: Float32Array[], loud: (s: Span) => number, words: number): number | undefined {
+  const top = Math.max(...all.map(loud)), said = all.filter(s => loud(s) > top - 20)
+  let best: { d: number; end: number } | undefined
+  for (let k = 1; k < said.length; k++) {
+    const a = { from: said[0].from, to: said[k - 1].to }, b = { from: said[k].from, to: said.at(-1)!.to }, gap = b.from - a.to
+    const la = a.to - a.from, lb = b.to - b.from
+    if (Math.min(la, lb) < 14 * words || la / lb > 1.7 || lb / la > 1.7) continue
+    if (said.slice(1).some((s, i) => i + 1 !== k && s.from - said[i].to > gap)) continue
+    const d = distance(look.slice(a.from, a.to), look.slice(b.from, b.to))
+    if (d < ALIKE_PHRASE && (!best || d < best.d)) best = { d, end: Math.min(b.from - 2, a.to + 12) * HOP }
+  }
+  return best?.end
 }
 
 /** The shape of the sound every hundredth of a second: how loud each band is, against the average for the frame. */
@@ -133,7 +157,7 @@ export async function oneGo(clip: Blob, plain: string, onFail?: () => void): Pro
     const Ctx = globalThis.OfflineAudioContext ?? (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
     if (!Ctx) return clip
     const buf = await new Ctx(1, 1, 44100).decodeAudioData(await clip.arrayBuffer()), x = buf.getChannelData(0)
-    const end = buf.duration < 8 ? secondGo(x, buf.sampleRate) : undefined
+    const end = buf.duration < 8 ? secondGo(x, buf.sampleRate, wordsOf(plain).length) : undefined
     return end === undefined ? clip : wav(x.slice(0, Math.round(end * buf.sampleRate)), buf.sampleRate)
   } catch { onFail?.(); return clip }
 }

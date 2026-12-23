@@ -275,7 +275,7 @@ export function planScene(
         if (p.by === 'narrator') return add(p, item, item.who, {})
         // The words around it help the voice find the sense: the cue before, the rest of the line after.
         const before = parts.slice(0, i).filter(x => x.by === 'actor' && x.plain).at(-1)?.plain ?? cue
-        // A lone word with text around it is what the voices tend to say twice. It has its acting note to go by.
+        // A few words with text around them is what the voices tend to say twice. They have their acting note to go by.
         if (mayDouble(spoken(item))) return add(p, item, item.who, {})
         const after = parts.slice(i + 1).find(x => x.by === 'actor' && x.plain)?.plain
         add(p, item, item.who, {
