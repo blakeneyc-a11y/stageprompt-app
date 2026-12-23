@@ -2,7 +2,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { isLine, partsOf, spoken, type Character, type Play } from '../core/types'
 import { gel } from './gels'
-import { plural } from './hooks'
+import { longest, plural } from './hooks'
 import { Btn, Icon, Note, Toggle } from './kit'
 import { lipsFor, Mouth } from './mouth'
 
@@ -59,7 +59,7 @@ export function Who({ play, warnings, onPick, onDirect }: { play: Play; warnings
           <li key={c.id}>
             <button type="button" style={{ '--gel': gel(c.colour) } as CSSProperties} {...(several && { 'aria-pressed': picked.includes(c.id) })}
               onClick={() => (several ? setPicked(p => (p.includes(c.id) ? p.filter(x => x !== c.id) : [...p, c.id])) : onPick([c.id]))}>
-              <Mouth lips={lipsFor(c)} colour={c.colour} open={OPEN[i % 5]} /><b>{c.name}</b><span>{plural(n, 'line')}</span>
+              <Mouth lips={lipsFor(c)} colour={c.colour} open={OPEN[i % 5]} /><b style={{ '--long': longest(c.name) } as CSSProperties}>{c.name}</b><span>{plural(n, 'line')}</span>
             </button>
           </li>
         ))}

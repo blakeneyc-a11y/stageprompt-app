@@ -219,7 +219,7 @@ function Pace({ name, pace = 1, onStep }: { name: string; pace?: number; onStep:
 
 /** Acting notes for a play that came without them, from Claude. */
 function Direction({ play, update, wait, recorded }: { play: Play; update: Update; /** Lines are being recorded, and notes would change them. */ wait: boolean; recorded: boolean }) {
-  const keys = useKeys(), bare = useMemo(() => withoutNotes(play), [play])
+  const keys = useKeys(), settings = useSettingsFor(play), bare = useMemo(() => withoutNotes(play), [play])
   const [at, setAt] = useState<number>()
   const [problem, setProblem] = useState('')
   const stop = useRef<AbortController | undefined>(undefined)
@@ -228,8 +228,8 @@ function Direction({ play, update, wait, recorded }: { play: Play; update: Updat
   const all = useMemo(() => play.scenes.flatMap(s => s.items).filter(i => isLine(i) && !i.cut && spoken(i)).length, [play])
   // A line or two changed since is not worth a fuss.
   if (at === undefined && bare < Math.max(8, all * .05)) return null
-  // With no way to record them again, notes would only cost them the voices they have.
-  if (at === undefined && !keys.elevenlabs && recorded) return null
+  // Only ElevenLabs voices act on the notes, and only when asked to.
+  if (at === undefined && (!keys.elevenlabs || settings.acting === 'plain')) return null
   const run = async () => {
     const ctl = stop.current = new AbortController()
     setProblem(''); setAt(0); setWriting(play.id, true)

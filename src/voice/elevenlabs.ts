@@ -350,6 +350,8 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
   const client: VoiceClient = {
     async checkKey() {
       if (!key.trim()) return { ok: false, kind: 'bad-key', reason: 'Paste your ElevenLabs key first.' }
+      // A key copied with its middle hidden can't even be sent.
+      if (/[^\x21-\x7e]/.test(key.trim())) return { ok: false, kind: 'bad-key', reason: SAY['bad-key'] }
       const no = (e: unknown): KeyCheck => {
         if (e instanceof VoiceError) return { ok: false, kind: e.kind, reason: e.message }
         throw e

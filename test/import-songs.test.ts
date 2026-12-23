@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest'
 import { isLine } from '../src/core/types'
 import { quickRead } from '../src/importer/quick'
-import { makeDocx, makePdf, outline, par, run, type Row } from './import-helpers'
+import { makeDocx, makePdf, outline, par, run, said, type Row } from './import-helpers'
 
 const talk: [string, string][] = [['JOAN', 'Shut the door.'], ['CALLUM', 'You shut it. You opened it.'], ['JOAN', 'My hands are full.'], ['CALLUM', 'They always are.'], ['JOAN', 'What time is it?'], ['CALLUM', 'Nearly six.']]
 const P = ([w, s]: [string, string]) => par(run(`${w}: ${s}`))
@@ -109,4 +109,20 @@ test('"Contact: …" after The End is not somebody', async () => {
   const small = [...talk, ...talk].map(([w, s]) => `${w[0]}${w.slice(1).toLowerCase()}: ${s}`)
   const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx([...small, 'The End', 'Contact: the author, care of the theatre.'].map(t => par(run(t))).join('')) })
   expect(play.characters).toHaveLength(2)
+})
+
+test.each([
+  ['above, "(singing)" on a line of its own', (n: string, s: string) => par('') + par(run(n)) + par(run(s)), () => par('') + par(run('CALLUM')) + par(run('(singing)', 'i')) + SONG.map(s => par(run(s, 'i'))).join('')],
+  ['above, all in one paragraph', (n: string, s: string) => par('') + par(run(n)) + par(run(s)), () => par('') + par(run('CALLUM')) + par(run(`(singing) ${SONG.join(' ')}`, 'i'))],
+  ['CALLUM: (singing)', (n: string, s: string) => par(run(`${n}: ${s}`)), () => par(run('CALLUM: '), run('(singing)', 'i')) + SONG.map(s => par(run(s, 'i'))).join('')],
+] as [string, (n: string, s: string) => string, () => string][])('an italic song after an aside: %s', async (_, one, sung) => {
+  const rest = [...talk, ...talk, ...talk].map(([n, s]) => one(n, s)).join('')
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(rest + sung() + rest) })
+  expect(said(play, 'callum').join(' ')).toMatch(/frost came down[\s\S]*slugs came out[\s\S]*plant again/)
+})
+const SONG = ['Oh, the frost came down on Monday', 'And the slugs came out on Tuesday', 'But I’ll plant again on Thursday']
+test('"Scene Two" in tightly pasted text is a scene, not the end of a speech', async () => {
+  const some = talk.map(([w, s]) => `${w}: ${s}`), long = 'JOAN: I heard him cough on the stairs, and I know his cough, and I thought'
+  const { play } = await quickRead({ text: ['Scene One', ...some, long, 'to myself that it was a very odd time to be coming home.', ...some, 'Scene Two', ...some, long, 'to myself that it was late.', ...some].join('\n') })
+  expect(play.scenes).toHaveLength(2); expect(outline(play).join(' ')).not.toMatch(/six\. Scene/i)
 })

@@ -992,12 +992,20 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   /** Songs in italics: slanted from the name on, or all that stands under a name. */
   const song = new Set<TextLine>()
   const lean = (l?: TextLine) => !!l?.italic && !isBracketed(l.text) && !/^[([]/.test(l.text) && !headingOf(l.text)
+  /** "(singing)" or "(reading)" between the name and slanted words: the words are still said. */
+  const voiced = (t?: string) => !!t && /^[([][^)\]]*\b(?:sing(?:s|ing)?|sung|read(?:s|ing)?|recit(?:es|ing)|join(?:s|ing) in)\b/i.test(t)
   for (const i of body) {
     let k = i + 1
+    const own = heads.get(i)!, lead = own.rest || own.aside
+    const at = lead ? (voiced(lead) && isBracketed(lead) ? k : undefined) : style === 'above' && voiced(lines[k]?.text) ? (isBracketed(lines[k].text) ? k + 1 : lines[k].italic ? k : undefined) : undefined
+    if (at !== undefined && (at === k && !lead || (lean(lines[at]) && !lines[at].gap && !heads.has(at) && !looksLikeDirection(lines[at].text, namesUp)))) {
+      for (k = at; k < span.to && !heads.has(k) && (k === at || (lean(lines[k]) && !(lines[k].gap || paras) || lean(lines[k]) && !looksLikeDirection(lines[k].text, namesUp))); k++) song.add(lines[k])
+      continue
+    }
     const said = heads.get(i)!.rest.replace(/^[(\[][^)\]]*[)\]]\s*/, ''), open = heads.get(i)!.rest ? lines[i].sings !== undefined && lines[i].sings! <= lines[i].text.length - said.length + 1 : style === 'above' && lean(lines[k]) && !lines[k].gap
     if (!open) continue
     if (!heads.get(i)!.rest) { let e = k; while (e < span.to && !heads.has(e) && !lines[e].gap) e++; if (!lean(lines[e - 1])) continue }
-    for (let end = 0; k < span.to && !heads.has(k) && lean(lines[k]) && !(lines[k].gap && looksLikeDirection(lines[k].text, namesUp)) && !(paras && looksLikeDirection(lines[k].text, namesUp)); k++) { if (lines[k].gap && Math.abs(lines[k].x - lines[k - 1].x) > 3) break; song.add(lines[k]); end++ }
+    for (let end = 0; k < span.to && !heads.has(k) && lean(lines[k]) && !(lines[k].gap && looksLikeDirection(lines[k].text, namesUp)) && !(paras && looksLikeDirection(lines[k].text, namesUp)); k++) { if (lines[k].gap && ![lines[k - 1].x, lines[k - 1].cells?.[1]?.x].some(x => x !== undefined && Math.abs(lines[k].x - x) <= 3)) break; song.add(lines[k]); end++ }
   }
   const songX = sung.length >= 4 && Math.abs(median(sung.map(rel)) - dirX) > tol ? median(sung.map(rel)) : undefined
   const italics = lines.slice(span.from, span.to).some(l => l.italic)
@@ -1097,7 +1105,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     const h = head || reply ? undefined : headingOf(l.text)
     // "SCENE" on its own, over the setting: the heading above has already said so.
     if (!head && isSettingHeading(l.text) && /^\W*(?:SCENE|SETTING)\W*$/.test(l.text) && (l.gap || l.centred || l.bold || !wrapped)) { flush(); speaking = undefined; continue }
-    if (h && (!para || l.gap || l.centred || l.text === l.text.toUpperCase() || !wrapped)) {
+    if (h && (!para || l.gap || l.centred || l.text === l.text.toUpperCase() || !wrapped || /[.!?…)\]”"’—–-]$/.test(para.text))) {
       flush()
       if (h.act && nameKey(h.act) !== act) { act = nameKey(h.act); items.push({ kind: 'act', text: h.act, page: l.page }) }
       const before = items.findLast(x => x.kind === 'scene' || x.kind === 'act')

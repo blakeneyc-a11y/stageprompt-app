@@ -276,7 +276,7 @@ export async function importFile(file: Blob, { onProgress, onWarning, onPart }: 
   if (own && mine!.received && (data.play.scriptAt ?? 0) <= (mine!.copyAt ?? 0)) Object.assign(data.play, { scriptAt: Math.max(mine!.scriptAt!, data.play.updatedAt + 1), scenes: keepScript(mine!, data.play) })
   const play = !mine ? data.play : had ? (sounds.length ? voicesFrom(mine, data.play) : mine) : adopt && mine.received && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith, !!sounds.length)
   if (data.madeWith && mine && !had && (mine.received ? ownCuts(mine, data.play) : data.play.scriptAt !== undefined && data.play.scriptAt !== mine.copyAt) && !sameScript(play, data.play)) onWarning?.('Your script has been changed since the one in this copy, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
-  else if (own && basedOn !== mine!.scriptAt && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy isn’t in it.')
+  else if (own && basedOn !== mine!.scriptAt && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy may not be in it.')
   // Only good for telling which notes to drop from a copy already here.
   if (!mine && data.madeWith) delete play.binned
   // With no key here, the recordings in the file are all there is, so they have to be findable.

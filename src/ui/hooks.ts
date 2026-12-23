@@ -117,6 +117,8 @@ export function useKeepScroll(key: string) {
 }
 export const playPath = (id: string, rest = '') => `play/${encodeURIComponent(id)}${rest ? `/${rest}` : ''}`
 
+/** Letters in the longest word, for print that shrinks rather than break one in two. */
+export const longest = (t: string) => Math.max(1, ...t.split(/[\s-]+/).map(w => [...w].length))
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`
 export function ago(t: number): string {
   const d = (Date.now() - t) / 60000

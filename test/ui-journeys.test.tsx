@@ -331,6 +331,9 @@ describe('waiting for my turn', () => {
       await say('I have started')
       await until(() => maybe('Skip to my next line'))
       speechSynthesis.speak = speak
+      // A press the moment it appears was meant for "I've finished", which stood there.
+      await press('Skip to my next line'); expect(maybe('Skip to my next line')).toBeDefined()
+      await new Promise(ok => setTimeout(ok, 450))
       await press('Skip to my next line')
       await until(() => document.querySelector('.said')!.textContent!.includes('My turn again') && document.querySelector('.typing'))
       expect(heard.join()).not.toContain('number Three')

@@ -6,7 +6,7 @@ import { MyPart, myViews } from './bio'
 import { myParts, named, Tile, Who } from './cast'
 import { Notes, RunSheet, WhosHere } from './director'
 import { gel, PLAIN } from './gels'
-import { go, playPath, plural, useKeepScroll, useKeys, usePlay, type Loaded } from './hooks'
+import { longest, go, playPath, plural, useKeepScroll, useKeys, usePlay, type Loaded } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet } from './kit'
 import { overall } from './library'
 import { lipsFor, Mouth } from './mouth'
@@ -51,7 +51,7 @@ export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
       <div className={`banner ${TABS.slice(1).some(([k]) => k === tab) ? 'slim' : ''}`}>
         <header className="top"><IconBtn icon="back" label="All plays" onClick={() => go('')} /><span className="spacer" /><IconBtn icon="share" label="Share with the cast" onClick={() => setShare(true)} /><IconBtn icon="gear" label="Settings" onClick={() => go('settings')} /></header>
         <div className="face">{me ? <Mouth lips={lipsFor(me)} colour={me.colour} open={.55} /> : <Mouth colour={0} open={.7} />}</div>
-        <h1>{play.title}</h1>
+        <h1 style={{ '--long': longest(play.title) } as CSSProperties}>{play.title}</h1>
         <button type="button" className="part" onClick={() => setSwap(true)}>{directing ? <b>You’re directing</b> : <>You’re playing <b>{named(parts.map(c => c.name))}</b></>}</button>
         <div className="sofar">
           {!directing && <><div className="learned"><Bar pct={t.pct} label="Learned so far" /><span>{t.solid} of {plural(t.lines, 'line')} solid</span></div>
