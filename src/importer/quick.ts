@@ -590,7 +590,12 @@ function labelOk(label: string) {
 
 function headAlone(l: TextLine): Head | undefined {
   // "**A** NO IT ISN'T." has its name marked off already.
-  if (l.lead && l.lead.length < l.text.length && labelOk(l.lead.replace(/[:.\s]+$/, ''))) return undefined
+  const named = l.lead && l.lead.length < l.text.length ? l.lead.replace(/[:.\s]+$/, '') : ''
+  if (named && labelOk(named)) {
+    // "**Dev** *(softly)*" over what he says.
+    const aside = l.text.slice(l.lead!.length).trim()
+    return isBracketed(aside) && (re(PLAIN_NAME, '').test(named) || re(CAPS_NAME, '').test(named)) ? { label: named, aside: realAside(aside), rest: '', cont: CONT.test(aside) } : undefined
+  }
   const cont = CONT.test(l.text)
   if (/character/i.test(l.style ?? '')) return { label: l.text.replace(/[([].*$/, '').trim(), aside: realAside(/[([].*$/.exec(l.text)?.[0]), rest: '', cont }
   const m = CAPS_ALONE.exec(l.text) ?? PLAIN_ALONE.exec(l.text)
@@ -600,7 +605,7 @@ function headAlone(l: TextLine): Head | undefined {
 
 function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   // A bracket closed but never opened here: the end of a direction, "(He looks at\nANN.) I know her."
-  if ((l.acts && !/[:.\t]\s*$/.test(l.text.slice(0, l.lead!.length + 1))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
+  if ((l.acts && !/[:.]$/.test(l.lead!) && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead!.length))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
   if (l.lead && l.lead.length < l.text.length) {
     const label = l.lead.replace(/[:.\s–—-]+$/, '')
     const rest = l.text.slice(l.lead.length).replace(/^\s*(?:[:.](?!\.))?\s*(?:[–—-](?=\s))?\s*/, '')

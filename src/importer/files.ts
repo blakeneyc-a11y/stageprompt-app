@@ -217,7 +217,7 @@ function docxLines(doc: Node): TextLine[] {
         x: (Number(n.indent?.start ?? 0) + Number(n.indent?.firstLine ?? 0)) / 20 || 0,
         italic: solid.length > 0 && (solid.every(r => r.i) || named(row.map(r => ({ t: r.t, italic: r.i, bold: r.b })))),
         bold: solid.length > 0 && solid.every(r => r.b),
-        ...withLead(row.map(r => ({ t: r.t, face: /[\p{L}\d]/u.test(r.t) ? `${r.i}${r.b}` : '', italic: r.i, bold: r.b })).map((r, k, all) => (r.face ? r : { ...r, face: all.slice(0, k).findLast(x => x.face)?.face ?? all.find(x => x.face)?.face ?? '' })).filter(r => /[\p{L}\d]/u.test(r.t) || !r.t.trim()), silence(row.map(r => ({ t: r.t, bold: r.b })))),
+        ...withLead(row.map(r => ({ t: r.t, face: /[\p{L}\d]/u.test(r.t) ? `${r.i}${r.b}` : '', italic: r.i, bold: r.b })).map((r, k, all) => (r.face ? r : { ...r, face: all.slice(0, k).findLast(x => x.face)?.face ?? all.find(x => x.face)?.face ?? '' })).filter(r => /[\p{L}\d]/u.test(r.t) || !r.t.trim()), silence(row.map(r => ({ t: r.t, bold: r.b }))), named(row.map(r => ({ t: r.t, italic: r.i, bold: r.b })))),
         ...sings(row.map(r => ({ t: r.t, italic: r.i }))),
         centred: n.alignment === 'center' || undefined,
         style: n.styleName ?? undefined,
@@ -363,8 +363,8 @@ const ITALIC = /italic|oblique|slanted|-It\b/i, BOLD = /bold|black|heavy/i
 /** "**Nora** …": the name is bold and all that follows it is a silence. */
 const silence = <T extends { t: string; bold?: boolean }>(row: T[]) => { const last = row.filter(r => r.t.trim()).at(-1); return last && !last.bold && /^\W*(?:…|\.{2,}|[—–?!-])\W*$/.test(last.t) ? row.slice(0, row.indexOf(last)).map(r => r.t).join('').trim() : undefined }
 /** "*Everyone looks at* **CLIVE** *and waits.*": a direction with its names set upright. */
-const named = (row: { t: string; italic?: boolean; bold?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)), up = s.filter(r => !r.italic || r.bold), first = s.find(r => r.italic && !r.bold); return !!first && up.length > 0 && up.length < s.length && up.every(r => r.t.trim().length < 40 && (r.bold || (r.t === r.t.toUpperCase() && /\p{Lu}{2}/u.test(r.t)))) && !/^\s*[([]/.test(s[0].t) && !row.some(r => /[:\t]/.test(r.t)) && (first === s[0] || /^[\s,'’]*\p{Ll}/u.test(first.t)) }
-const withLead = (runs: Parameters<typeof leadOf>[0], quiet?: string) => { const lead = leadOf(runs) ?? (runs.length && runs.every(r => r.bold) && quiet && quiet.length <= 40 ? quiet : undefined); const next = lead && runs.find(r => r.face !== runs[0].face && /[\p{L}\d]/u.test(r.t)); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }), ...(next && next.italic && !next.bold && /^[\s,'’]*\p{Ll}/u.test(next.t) && { acts: true }) } : {} }
+const named = (row: { t: string; italic?: boolean; bold?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)), up = s.filter(r => !r.italic || r.bold), first = s.find(r => r.italic && !r.bold); return !!first && up.length > 0 && up.length < s.length && up.every(r => r.t.trim().length < 40 && (r.bold || (r.t === r.t.toUpperCase() && /\p{Lu}{2}/u.test(r.t)))) && !/^\s*[([]/.test(s[0].t) && !row.some(r => /[:\t]/.test(r.t)) && (first === s[0] || (/^[\s,'’]*\p{Ll}/u.test(first.t) && !row.slice(row.indexOf(s[0]), row.indexOf(first)).some(r => /[([]/.test(r.t)))) }
+const withLead = (runs: Parameters<typeof leadOf>[0], quiet: string | undefined, direction: boolean) => { const lead = leadOf(runs) ?? (runs.length && runs.every(r => r.bold) && quiet && quiet.length <= 40 ? quiet : undefined); const next = lead && runs.find(r => r.face !== runs[0].face && /[\p{L}\d]/u.test(r.t)); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }), ...(direction && next && next.italic && !next.bold && /^[\s,'’]*\p{Ll}/u.test(next.t) && { acts: true }) } : {} }
 
 /** Upright (or bold) to start with, slanted to the end. */
 const sings = (row: { t: string; italic?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)), at = row.findIndex(r => r.italic && /[\p{L}\d]/u.test(r.t)); return s.length > 1 && !s[0].italic && at > 0 && s.slice(s.indexOf(row[at])).every(r => r.italic) && !/[)\]]\W*$/.test(row.map(r => r.t).join('').trim()) ? { sings: row.slice(0, at).map(r => r.t).join('').replace(/\s+/g, ' ').trim().length } : {} }
@@ -430,7 +430,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
       page, x: row[0].x - over, right: last.x + last.w - over,
       gap: drop > leading * 1.22 || drop < 0,
       italic: every(ITALIC) || named(row.map(r => ({ t: r.t, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) }))), bold: every(BOLD),
-      ...withLead(solid.map(r => ({ t: (before.get(r) ?? '') + r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) })), silence(row.map(r => ({ t: (before.get(r) ?? '') + r.t, bold: BOLD.test(r.font) })))),
+      ...withLead(solid.map(r => ({ t: (before.get(r) ?? '') + r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) })), silence(row.map(r => ({ t: (before.get(r) ?? '') + r.t, bold: BOLD.test(r.font) }))), named(row.map(r => ({ t: r.t, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) })))),
       ...sings(row.map(r => ({ t: r.t, italic: ITALIC.test(r.font) }))),
       ...(cells.length > 1 && { cells: cells.map(c => ({ ...c, x: c.x - over })) }),
     }
