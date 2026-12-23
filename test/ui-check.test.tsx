@@ -188,7 +188,7 @@ it('typing: Enter goes on from the marks, and the cursor comes back for the next
   await say('something else entirely')
   const go = await until(() => document.querySelector<HTMLButtonElement>('.typing button'))
   await until(() => maybe('Hear it'))
-  expect([go.disabled, go.textContent]).toEqual([false, 'Next'])
+  expect([go.disabled, go.textContent]).toEqual([false, 'Go on'])
   ;(document.activeElement as HTMLElement).blur()
   await act(async () => { document.querySelector('form')!.requestSubmit() })
   await until(() => document.querySelector('.typing input[placeholder^=Type]'))

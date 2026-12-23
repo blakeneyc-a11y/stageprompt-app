@@ -196,7 +196,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
         {/* Always there when typing: taking the box away between lines would put an iPhone's keyboard away too. */}
         {!b.listener && !b.live && b.mode !== 'listen' && (
           <form className="typing" onSubmit={e => { e.preventDefault(); if (v.phase === 'feedback') s.next(); else if (v.phase === 'yours' && typed.trim()) { setTyped(''); s.typed(typed) } }}>
-            <input autoFocus ref={typeBox} onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }} aria-label="Type your line" placeholder={v.phase === 'yours' ? 'Type your line' : 'Wait for your cue'} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit" disabled={v.phase !== 'yours' && v.phase !== 'feedback'}>{v.phase === 'feedback' ? 'Next' : 'Check'}</Btn>
+            <input autoFocus ref={typeBox} onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }} aria-label="Type your line" placeholder={v.phase === 'yours' ? 'Type your line' : v.phase === 'feedback' ? 'Enter goes on, R tries again' : 'Wait for your cue'} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit" className={v.phase === 'feedback' ? 'vh' : ''} tabIndex={v.phase === 'feedback' ? -1 : undefined} aria-hidden={v.phase === 'feedback'} disabled={v.phase !== 'yours' && v.phase !== 'feedback'}>{v.phase === 'feedback' ? 'Go on' : 'Check'}</Btn>
           </form>
         )}
         {v.phase === 'feedback'
