@@ -8,7 +8,7 @@ import { App } from './ui/app'
 
 // For the few things in the dark that need more than another colour. "?theme=dark" shows the dark look on a light device.
 const root = document.documentElement, night = matchMedia('(prefers-color-scheme: dark)'), asked = new URLSearchParams(location.search).get('theme')
-if (asked === 'dark' || asked === 'light') root.style.colorScheme = asked
+if (asked) root.dataset.theme = asked
 const dusk = () => root.toggleAttribute('data-dark', asked ? asked === 'dark' : night.matches)
 dusk(); night.addEventListener?.('change', dusk)
 
