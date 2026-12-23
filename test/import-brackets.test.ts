@@ -77,3 +77,14 @@ test('a song set in under a name is sung, not a direction (PDF)', async () => {
   const { play } = await quickRead({ name: 'i.pdf', bytes: await makePdf(pages) })
   expect(outline(play).filter(l => l.startsWith('[') && /river|kettle|nobody came|wettest/.test(l))).toEqual([])
 })
+test('people called just A and B keep their speeches', async () => {
+  const say = ['Yes – well, you asked.', 'Well (he thinks) I’d missed it.', 'No. Not once.', 'Oh – don’t.']
+  const text = 'SCENE ONE\n\n' + Array.from({ length: 16 }, (_, i) => `${'AB'[i % 2]}. ${say[i % 4]}`).join('\n\n')
+  expect(outline((await quickRead({ text })).play).filter(l => /^[ab]: /.test(l))).toHaveLength(16)
+})
+test('INT. and EXT. open a scene where names stand beside the speech', async () => {
+  const text = ['INT. SHED - DAY', 'EXT. ALLOTMENT - NIGHT', 'INT. SHED - LATER'].flatMap(h => [h, ...talk.map(([n, s]) => `${n}. ${s}`)]).join('\n\n')
+  const { play } = await quickRead({ text })
+  expect(play.characters.map(c => c.name.toUpperCase())).toEqual(['TED', 'MAUREEN'])
+  expect(play.scenes).toHaveLength(3)
+})

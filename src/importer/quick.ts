@@ -559,11 +559,13 @@ type Layout = {
 // "DET. REYES" and "Lt. Cole": the stop belongs to the title. "Col" and "Gen" are also people, so in small letters theirs needs a colon, a tab or the line's end after the name.
 const RANK = 'Det|Lt|Lieut|Insp|Supt|Cpl|Pvt|Pte|Cmdr|Cdr', RANK_TOO = 'Col|Gen|Maj|Fr|Sr|Br|Bro|Sen|Gov|Dep|Const'
 const NAMED = "\\p{Lu}[\\p{L}'’\\-]+(?: \\p{Lu}[\\p{L}'’\\-]+)?\\s*(?:[:\\t(\\[]|$|[–—-]\\s)"
-const TITLE = `(?:(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS|MISS|DR|ST|SIR|LADY|LORD|PROF|REV|CAPT|SGT)\\.?\\s+(?:(?:van|von|de|la|der|du|le) (?=\\p{Lu}|der |la )){0,2}|(?:${RANK})\\.\\s+|(?:${RANK_TOO})\\.\\s+(?=${NAMED})|(?:${(RANK + '|' + RANK_TOO).toUpperCase()})\\.\\s+(?=\\p{Lu}['’]?\\p{Lu}))`
+/** After initials a dash or a bracket proves nothing: "A. Yes – no" is somebody called A. */
+const SIGNED = "\\p{Lu}[\\p{L}'’\\-]+(?: \\p{Lu}[\\p{L}'’\\-]+)?\\s*(?:[(\\[][^)\\]]*[)\\]]\\s*)?(?:[:\\t]|$)"
+const TITLE = `(?:(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS|MISS|DR|ST|SIR|LADY|LORD|PROF|REV|CAPT|SGT)\\.?\\s+(?:(?:van|von|de|la|der|du|le) (?=\\p{Lu}|der |la )){0,2}|(?:${RANK})\\.\\s+|(?:${RANK_TOO})\\.\\s+(?=${NAMED})|(?:${RANK.toUpperCase()})\\.\\s+(?=\\p{Lu}['’]?\\p{Lu})|(?:${RANK_TOO.toUpperCase()})\\.\\s+(?=\\p{Lu}['’]?\\p{Lu}{2}))`
 const CAPS_WORD = "(?:(?:\\p{Lu}\\.){2,}|(?:\\p{Lu}\\.)+\\p{Lu}(?![\\p{L}])|[\\p{Lu}\\d#][\\p{Lu}\\d'’\\-]*)"
 // A tab is where a column ends, so no name runs across one. "1. WITCH" is a name with a number.
 const CAPS_NAME = `(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD})(?:(?: *\\.? *[&,/+] *| +(?:and +|with +|AND +)?)(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD}|of|the|OF|THE)){0,7}`
-const PLAIN_NAME = `(?:${TITLE}|(?:\\p{Lu}\\. ?){1,3}(?=${NAMED})|\\d{1,2}(?:st|nd|rd|th) )?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +|(?:(?:of|the|in|an?|with|from|on|at|de|la|von|van|der) +){1,2})?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
+const PLAIN_NAME = `(?:${TITLE}|(?:\\p{Lu}\\. ?){1,3}(?=${SIGNED})|\\d{1,2}(?:st|nd|rd|th) )?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +|(?:(?:of|the|in|an?|with|from|on|at|de|la|von|van|der) +){1,2})?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
 const ASIDE = '(?:\\s*([(\\[][^)\\]]{0,160}[)\\]]))?'
 const re = (name: string, tail: string) => new RegExp(`^(${name})(?:\\.?|,(?= \\[))${ASIDE}${tail}$`, 'u')
 const CAPS_ALONE = re(CAPS_NAME, '\\s*[:.]?(?:\\s*\\^)?')
@@ -619,7 +621,7 @@ function headAlone(l: TextLine): Head | undefined {
 
 function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   // A bracket closed but never opened here: the end of a direction, "(He looks at\nANN.) I know her."
-  if ((l.acts && !/[:.]$/.test(l.lead!) && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead!.length))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
+  if ((l.acts && !/[:.]$/.test(l.lead!) && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead!.length))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text) || (/^(?:\d+[A-Z]?\.?\s+)?(?:INT|EXT|I\/E)\b/.test(l.text) && headingOf(l.text))) return undefined
   if (l.lead && l.lead.length < l.text.length && !/^[([]/.test(l.text)) {
     const label = l.lead.replace(/[:.\s–—-]+$/, '')
     const rest = l.text.slice(l.lead.length).replace(/^\s*(?:[:.](?!\.))?\s*(?:[–—-](?=\s))?\s*/, '')
@@ -638,7 +640,7 @@ function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
 }
 
 /** The stop after "MRS." ends the title, not the name. */
-const onlyTitle = (label: string, text: string) => new RegExp(`(?:^|\\s)(?:${RANK})$`, 'i').test(label) && /^\.\s+\p{Lu}/u.test(text.slice(label.length)) && re(PLAIN_NAME, '\\s*(?:[:\\t].*)?').test(text) || /^(?:\p{Lu}\.)*\p{Lu}$/u.test(label) && text[label.length] === '.' && new RegExp(`^\\.? ?${NAMED}`, 'u').test(text.slice(label.length)) && /^\. ?\p{Lu}\p{Ll}/u.test(text.slice(label.length)) || /(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Capt|Sgt)$/i.test(label) && text[label.length] === '.'
+const onlyTitle = (label: string, text: string) => new RegExp(`(?:^|\\s)(?:${RANK})$`, 'i').test(label) && /^\.\s+\p{Lu}/u.test(text.slice(label.length)) && re(PLAIN_NAME, '\\s*(?:[:\\t].*)?').test(text) || /^(?:\p{Lu}\.)*\p{Lu}$/u.test(label) && text[label.length] === '.' && new RegExp(`^\\.? ?${SIGNED}`, 'u').test(text.slice(label.length)) && /^\. ?\p{Lu}\p{Ll}/u.test(text.slice(label.length)) || /(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Capt|Sgt)$/i.test(label) && text[label.length] === '.'
 const CONT = /[([]\s*cont(?:[’'`]?d|inue[ds]?|inuing|\.)?\s*[)\]]/i
 /** "(CONT'D)" and "(V.O.)" are for the crew, not for someone learning the line. */
 const realAside = (a?: string) => (a && !CONT.test(a) && !/^[([]\s*(?:more|v\.?\s?o\.?|o\.?\s?[sc]\.?)\s*[)\]]$/i.test(a) ? a : undefined)
