@@ -45,7 +45,7 @@ export function Add() {
         const play = await importFile(file, {
           onProgress: (done, total) => { if (total > 40) setStep({ at: 'reading', message: 'Unpacking the voices', fraction: done / total }) },
           onPart: names => { was = named(names) },
-          onWarning: w => { warned = true; setProblem(w) },
+          onWarning: w => { warned = true; setProblem(p => [p, w].filter(Boolean).join(' ')) },
         })
         void keepStorage()
         const fresh = !before.has(play.id)

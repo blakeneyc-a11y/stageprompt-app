@@ -46,7 +46,7 @@ export type QuickItems = {
 type Options = { paged?: boolean; scanned?: boolean; kind?: Source['kind']; /** Read every line as part of the play. */ whole?: boolean }
 
 export function quickItems(source: TextLine[], opts: Options = {}): QuickItems {
-  const lines = nameNumbers(sideBySide(withColumns(withoutCueNumbers(withoutPremiere(withoutFurniture(opts.paged ? source.map(tidyLine) : withoutPastedPages(source.map(tidyLine)), opts.paged ?? false))), opts.kind === 'pdf')))
+  const lines = nameNumbers(sideBySide(spacedNames(withColumns(withoutCueNumbers(withoutPremiere(withoutFurniture(opts.paged ? source.map(tidyLine) : withoutPastedPages(source.map(tidyLine)), opts.paged ?? false))), opts.kind === 'pdf'))))
   const front = castList(lines)
   const layout = findLayout(lines, front)
   const span = opts.whole ? { from: 0, to: lines.length } : playSpan(lines, layout, front)
@@ -141,6 +141,8 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   // A running head stands beside its page number, on the same line or the next, and the number goes up each time.
   const headed = new Map<string, { n: number; at: number[] }[]>()
   lines.forEach((l, i) => {
+    // "Scene 4" is not a page.
+    if (headingOf(l.text)) return
     const m = /^(?:(\d{1,4})\s+(\D{3,60})|(\D{3,60}?)\s+(\d{1,4}))$/.exec(l.text)
     const add = (t: string, n: number, at: number[]) => headed.set(t.toLowerCase().trim(), [...(headed.get(t.toLowerCase().trim()) ?? []), { n, at }])
     if (m) return add(m[2] ?? m[3], Number(m[1] ?? m[4]), [i])
@@ -148,7 +150,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   })
   for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
-  lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
+  lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text) && !(/\d$/.test(l.text) && headingOf(l.text))) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
   const heads: number[][] = []
   for (const [, all] of at) {
     // The title itself may stand at the top as well.
@@ -218,6 +220,22 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
     const first = l.cells[0].t.trim()
     return l.text.startsWith(first) && !l.text.startsWith(`${first}\t`) ? { ...l, text: `${first}\t${l.text.slice(first.length).trim()}` } : l
   })
+}
+
+/** "JOAN Shut the door.": names in capitals and then only a space, as some publishers set them. Believed only when most lines would otherwise have no speaker. */
+function spacedNames(lines: TextLine[]): TextLine[] {
+  const usual = lines.filter(l => !l.italic && (l.lead || CAPS_ALONE.test(l.text) || CAPS_BESIDE.test(l.text) || PLAIN_BESIDE.test(l.text))).length
+  const could = lines.map(l => {
+    if (l.italic || l.bold || headingOf(l.text) || CAPS_BESIDE.test(l.text)) return []
+    const words = l.text.split(' '), out: string[] = []
+    for (let n = 1; n <= 4 && n < words.length && re(CAPS_NAME, '').test(words.slice(0, n).join(' ')); n++) if (/^[“"'‘(\[…—–.-]*(?:\p{Lu}(?!\p{Lu})|[(\[…—])/u.test(words[n])) out.push(words.slice(0, n).join(' '))
+    return out.filter(labelOk)
+  })
+  const times = new Map<string, number>()
+  for (const c of could) for (const n of c) times.set(n, (times.get(n) ?? 0) + 1)
+  const sure = [...times].filter(([, n]) => n >= 4), found = could.filter(c => c.some(n => times.get(n)! >= 4)).length
+  if (sure.length < 2 || found < lines.length * 0.15 || found < usual * 2) return lines
+  return lines.map((l, i) => { const best = could[i].sort((a, b) => times.get(b)! - times.get(a)! || b.length - a.length)[0]; return best ? { ...l, text: `${best}\t${l.text.slice(best.length + 1)}` } : l })
 }
 
 /** Two people printed next to each other, talking at once: one after the other, left then right. */
@@ -600,7 +618,8 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   const stops = new Map([...beside].map(([i, h]) => [i, lines[i].text.slice(h.label.length).trimStart()[0]])), colons = [...stops.values()].filter(c => c === ':').length > beside.size * 0.8
   let open = 0
   lines.forEach((l, i) => {
-    if (l.gap && open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
+    // A bracket somebody forgot to close mustn't swallow the rest of the play.
+    if (open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
     if (beside.has(i) && !l.lead && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
     if (beside.has(i) && open > 0) open = 0
     open = Math.max(0, open + (l.text.match(/[([]/g)?.length ?? 0) - (l.text.match(/[)\]]/g)?.length ?? 0))
@@ -898,10 +917,12 @@ type Para = { text: string; page: number; i: number; indent: 'speech' | 'other' 
 function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: number }, kind?: Source['kind']) {
   const { heads, style, names } = layout
   const body = [...heads.keys()].filter(i => i >= span.from && i < span.to)
-  const wrapped = kind !== 'docx' && median(lines.slice(span.from, span.to).map(l => l.text.length)) < 90
+  const paras = kind === 'docx' || (kind === 'text' && lines.slice(span.from, span.to).some(l => l.text.length > 160))
+  const wrapped = !paras && median(lines.slice(span.from, span.to).map(l => l.text.length)) < 90
 
   // Horizontal positions, measured per page because scans drift.
-  const anchor = pageMedian(lines, style === 'above' ? body.filter(i => lines[i + 1] && !heads.has(i + 1)).map(i => i + 1) : body)
+  const first = (i: number) => (isBracketed(lines[i + 1]?.text ?? '') && lines[i + 2] && !lines[i + 2].gap && !heads.has(i + 2) ? i + 2 : i + 1)
+  const anchor = pageMedian(lines, style === 'above' ? body.filter(i => lines[i + 1] && !heads.has(i + 1)).map(first) : body)
   const nameX = pageMedian(lines, body)
   const step = median([...anchor].map(([p, x]) => x - (nameX.get(p) ?? x)))
   const xAt = (page: number) => anchor.get(page) ?? (nameX.has(page) ? nameX.get(page)! + step : modeX(lines, page))
@@ -927,7 +948,8 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   // Paragraphs with no name after a gap: when most of them read as directions, that is what the gap means here.
   const orphans = lines.slice(span.from, span.to).filter((l, k) => l.gap && !heads.has(k + span.from) && !(style === 'above' && heads.has(k + span.from - 1)) && !headingOf(l.text) && !/^[([]/.test(l.text) && k > 0)
   const namesHere = names.people.flatMap(p => [p.name, ...p.aliases]).map(n => n.toUpperCase())
-  const apartMeansDirection = body.length > 9 && orphans.length > 3 && orphans.filter(l => looksLikeDirection(l.text, namesHere)).length >= orphans.length * 0.6
+  const slanted = orphans.filter(l => l.italic).length > orphans.length * 0.5 && orphans.length > 3
+  const apartMeansDirection = !slanted && body.length > 9 && orphans.length > 3 && orphans.filter(l => looksLikeDirection(l.text, namesHere)).length >= orphans.length * 0.6
   const screenplay = lines.slice(span.from, span.to).some(l => /^(?:INT|EXT)[./ ]/.test(l.text))
   // In verse every printed line opens with a capital.
   const turns = lines.slice(span.from + 1, span.to).filter((l, k) => !l.gap && !(style === 'above' && heads.has(k + span.from)) && !heads.has(k + span.from + 1) && speechAt(rel(l)) && !shouted(l.text))
@@ -980,6 +1002,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     para = undefined
     const bracketed = isBracketed(p.text)
     if (CUE.test(p.text)) return direct(p.text, p.page)
+    const outside = p.text.replace(/[([][^)\]]*[)\]]/g, ' ').trim(), judged = /\p{L}/u.test(outside) ? outside : p.text
     const styled = p.style && /direction|action|stage|slug|scene/i.test(p.style) ? true : p.style && /dialog|speech|lyric|parenthetical/i.test(p.style) ? false : undefined
     let dir: boolean
     if (!speaking) dir = true
@@ -988,13 +1011,13 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     // So does one that stands where second lines stand, with no space above it where new speeches have some.
     else if (bracketed) dir = heard && !(hangs && style === 'beside' && spaced && p.indent === 'speech' && (!p.gap || lines[p.i].page !== lines[p.i - 1]?.page)) && (p.gap || p.indent === 'other' || standsAlone(p.text, capsNames))
     // Print straight under a name is speech, unless it stands exactly where directions stand.
-    else if (indents && p.indent === 'other') dir = (heard && !(leaning && !p.italic && !looksLikeDirection(p.text, capsNames))) || Math.abs(rel(lines[p.i]) - dirX) <= tol
+    else if (indents && p.indent === 'other' && !(slanted && !p.italic)) dir = (heard && !(leaning && !p.italic && !looksLikeDirection(p.text, capsNames))) || Math.abs(rel(lines[p.i]) - dirX) <= tol
     else if (italics && p.italic) dir = true
     else if (!heard) dir = false
     // Where directions are in italics, plain print out at the margin is the speech picking up again.
     else if (indents && hangs && p.indent === 'none' && style === 'beside') dir = !italics || looksLikeDirection(p.text, [...capsNames, ...letterNames])
     else if (p.gap && !sureIndents && apartMeansDirection && !SPOKEN.test(p.text)) dir = true
-    else dir = !sureIndents && ((p.gap && screenplay && style === 'above') || ((p.gap || p.soft) && looksLikeDirection(p.text, [...capsNames, ...letterNames])))
+    else dir = !sureIndents && ((p.gap && screenplay && style === 'above') || ((p.gap || p.soft) && looksLikeDirection(judged, [...capsNames, ...letterNames])))
     if (!dir) { speak(p.text, p.page, !heard); heard = true } else direct(p.text, p.page)
     if (!speaking && !bracketed && !looksLikeDirection(p.text, [...capsNames, ...letterNames]) && !p.italic && items.some(i => i.kind === 'line')) unsure += p.text.length
   }
@@ -1047,7 +1070,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     // An aside on its own line inside a speech, as screenplays print it.
     if (breaks) {
       flush()
-      para = { text: l.text, page: l.page, i, indent, italic: !!l.italic, gap: l.gap, soft: kind === 'docx' || stopsShort(lines[i - 1], l), style: l.style }
+      para = { text: l.text, page: l.page, i, indent, italic: !!l.italic, gap: l.gap, soft: paras || stopsShort(lines[i - 1], l), style: l.style }
     } else para!.text = joinPrint(para!.text, l.text, words, para!.indent === 'speech' && !unclosed(para!.text) && newVerseLine(lines[i - 1], l, para!.text))
   }
   flush()

@@ -291,6 +291,12 @@ export function createSession(cfg: Config, deps: Deps): Session {
     set({ ...(!answer && { last: result }), ...((view.notice !== AGAIN || missed === line.id) && { notice: undefined }), results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
     return result
   }
+  /** With the part they had before calling for the rest: some carry on from there and some start again. */
+  const joined = (line: LineItem, text: string, said: string) => {
+    if (!said || carry.id !== line.id) return said
+    const full = `${carry.text} ${said}`
+    return mark(text, said).score >= mark(text, full).score ? said : full
+  }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
   async function feedback(r: number): Promise<'again' | 'next'> {
@@ -499,7 +505,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       skipCue = false
       set({ item: line, before: cue.at(-1), cue: false })
       // Once Next has been pressed, a check that fails is no reason to stop.
-      const go = newGo(), said = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e })
+      const go = newGo(), said = joined(line, text, await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e }))
       const g = mark(text, said), dried = driedAfter(said, text)
       if (dried) g.calledForLine = true
       // They have pressed something since. What they said still counts.
@@ -509,6 +515,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       else if (++silences > 2) return walkedOff()
       if (hurry && (!said || g.calledForLine)) { prompted = false; continue }
       if (!said || g.calledForLine) {
+        if (dried) carry = { id: line.id, text: dried }
         await giveLine(line, text, r, dried)
         skipCue = true; prompted = true; at--
         continue
@@ -542,7 +549,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         told = false
         for (;;) {
           go = newGo()
-          const said = await hearThem(line, s.text, r)
+          const said = joined(line, s.text, await hearThem(line, s.text, r))
           g = mark(s.text, said)
           const dried = driedAfter(said, s.text)
           if (dried) g.calledForLine = true
@@ -551,9 +558,11 @@ export function createSession(cfg: Config, deps: Deps): Session {
           else if (++silences > 2) return walkedOff()
           if (unclear || (said && !g.calledForLine)) break
           prompted = true
+          if (dried) carry = { id: line.id, text: dried }
           await giveLine(line, s.text, r, dried)
         }
         if (unclear) { set({ notice: UNCLEAR }); continue }
+        carry = { id: '', text: '' }
         if (final) record(line, g, prompted, go)
         else set({ last: { line, grade: g, prompted }, notice: undefined })
         if (await (g.score >= 92 ? flash(700, r) : feedback(r)) === 'again') stepAt--
@@ -627,7 +636,10 @@ export function createSession(cfg: Config, deps: Deps): Session {
       // "Hear it", cut short by a call and carrying on by itself. The marks stay up.
       if (view.phase === 'feedback' && answer) return
       set({ notice: undefined })
-      if (gate) { set({ phase: 'playing' }); deps.player.resume(); openGate() } else launch(main)
+      if (gate) { set({ phase: 'playing' }); deps.player.resume(); return openGate() }
+      // They had been given the words when they stopped. Those stay up, and it still counts as prompted.
+      const line = current(), given = view.reveal > 0 && !view.cue && !!line && view.item === line && mine(line) && mode !== 'listen' && !cfg.live
+      launch(!given ? main : r => mode === 'cues' ? cues(r, false, true) : mode === 'build' ? build(r, true) : scene(r, true))
     },
     next() {
       set({ notice: undefined })
@@ -721,7 +733,7 @@ export function roughCut(first: string, rest: string, said: string[]): number {
   for (let cut = 0; cut <= h.length; cut++) { const n = before[cut] + after[h.length - cut] - Math.abs(cut - share) / (h.length + 1) / 2; if (n > most) { most = n; best = cut } }
   return best
 }
-const LINE_AT_END = /[\s,.?!…—-]+(line|line please|prompt)[.?!]*$/i
+const LINE_AT_END = /[\s,.?!…—-]+(?:(?:sorry|oh|yes|damn|what[’']?s (?:my|the)|can i have (?:my|the)|give me (?:my|the))[\s,.?!…—-]+)*(line|line,? please|prompt)[.?!]*$/i
 /** Half a line, then "line?": what they had of it. */
 const driedAfter = (said: string, text: string) => (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && restOf(text, said.replace(LINE_AT_END, '')) ? said.replace(LINE_AT_END, '') : undefined)
 /** What was still to come when they stopped. They stopped where the opening of the line best holds what they said: the same word may well come round again later. */

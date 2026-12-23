@@ -113,7 +113,7 @@ test('a speech with an early line that starts "by" keeps its opening', async () 
 })
 
 test('"O.K." opening a printed line is not a character', async () => {
-  const play = await read(says + '\nTOM. I said I would come and I came, all the way from the harbour.\nO.K. That was not all of the way.\nMARGARET. You did say so.\nTOM. I walked up the hill in the rain and I am here now, so\nO.K. I am sorry.\n' + says + '\nTOM. And that is the end of it.\nO.K. Good.')
+  const play = await read(says + '\nTOM. I said I would come and I did, on foot, out of the harbour.\nO.K. That was not all of the way.\nMARGARET. You did say so.\nTOM. I walked up the hill in the rain and I am here now, so\nO.K. I am sorry.\n' + says + '\nTOM. And that is the end of it.\nO.K. Good.')
   expect(who(play)).toEqual(['Margaret', 'Old Joe', 'Tom'])
   expect(outline(play).filter(x => x.includes('O.K.'))).toHaveLength(3)
 })
@@ -150,4 +150,26 @@ test('a Word name in two bold runs, and a line that is only a silence', async ()
 test('a direction that wraps just before a name is still a direction', async () => {
   const play = await read(`${says}\n(MARGARET puts down the bowl and crosses to\nTOM. He turns away from her.\nThe rain starts again.)\nTOM. Leave it.`)
   expect(outline(play).filter(x => x.includes('turns away'))[0]).toMatch(/^\[/)
+})
+
+test('numbered scenes in small letters are scenes, not running heads', async () => {
+  const play = await read([1, 2, 3, 4, 5, 6, 7].map(n => `Scene ${n}\n\n${says}`).join('\n\n'))
+  expect(play.scenes).toHaveLength(7)
+})
+
+test('one bracket left open costs one line, not the rest of the play', async () => {
+  const play = await read(`${TALK.slice(0, 4).map(([w, s]) => `${w}. ${s}`).join('\n')}\nTOM. (rising Then somebody took it.\n${says}`)
+  expect(play.scenes.flatMap(s => s.items).filter(isLine).length).toBeGreaterThanOrEqual(TALK.length + 3)
+})
+
+test('a speech that picks up again after an italic direction is still speech', async () => {
+  const rows: Row[] = [...TALK, ...TALK].flatMap(([w, s], i): Row[] => [{ x: 60, t: `${w}. ${s}`, up: 6 }, ...(i % 3 === 1 ? [{ x: 60, t: 'He looks at the door for a moment.', f: 'i' as const, up: 6 }, { x: 60, t: 'The whole town stood on the pier.', up: 6 }] : [])])
+  const { play } = await quickRead({ name: 'x.pdf', bytes: await makePdf([rows.slice(0, 26), rows.slice(26)]) })
+  expect(outline(play).filter(x => x.includes('whole town') && x.startsWith('['))).toEqual([])
+  expect(outline(play).filter(x => x.includes('He looks at') && !x.startsWith('['))).toEqual([])
+})
+
+test('capitals and two spaces, in Word', async () => {
+  const { play } = await quickRead({ name: 'x.docx', bytes: makeDocx([...TALK, ...TALK].map(([w, s]) => par(run(`${w}  ${s}`))).join('')) })
+  expect(play.scenes.flatMap(s => s.items).filter(isLine)).toHaveLength(TALK.length * 2)
 })

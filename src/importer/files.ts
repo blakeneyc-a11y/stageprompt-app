@@ -45,6 +45,7 @@ export type Source = {
 
 export const MAX_BYTES = 32 * 1024 * 1024
 const LINES_PER_STRETCH = 55
+const WIDE = /^([\p{Lu}\d][\p{Lu}\d.'’ -]*[\p{Lu}\d.]) {2,}(?=\S)/u
 
 const ascii = (b: Uint8Array, n: number) => String.fromCharCode(...b.subarray(0, n))
 const starts = (b: Uint8Array, ...sig: number[]) => sig.every((v, i) => b[i] === v)
@@ -203,7 +204,7 @@ function docxLines(doc: Node): TextLine[] {
     for (const row of rows) {
       const text = row.map(r => r.t).join('').replace(/\s*\t\s*/g, '\t').trim()
         // Names lined up with spaces, as on a typewriter.
-        .replace(/^([^\t]{1,30}?)[ \u00a0]{3,}(?=\S)/, '$1\t').replace(/[ \u00a0]+/g, ' ')
+        .replace(/[\u2002\u2003]/g, '  ').replace(/^([^\t]{1,30}?)[ \u00a0]{3,}(?=\S)/, '$1\t').replace(WIDE, '$1\t').replace(/[ \u00a0]+/g, ' ')
       if (!text) { gap = true; continue }
       if (weight > 3000 && gap || weight > 4500) { page++; weight = 0 }
       const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
@@ -347,7 +348,7 @@ function leadOf(runs: { t: string; face: string; italic?: boolean; bold?: boolea
 
 function usualLeading(pages: Run[][]): number | undefined {
   const drops = pages.flatMap(runs => {
-    const ys = [...new Set(runs.map(r => Math.round(r.y)))].sort((a, b) => b - a)
+    const ys = runs.map(r => Math.round(r.y)).filter((y, i, all) => y !== all[i - 1])
     return ys.length < 10 ? [] : ys.slice(1).map((y, i) => ys[i] - y).filter(d => d > 4)
   }).sort((a, b) => a - b)
   return drops.find(d => drops.filter(x => x >= d && x <= d + 1).length > drops.length * 0.08) ?? drops[Math.floor(drops.length * 0.35)]
@@ -415,7 +416,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
     const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
     const every = (re: RegExp) => solid.length > 0 && solid.every(r => re.test(r.font))
     return {
-      text: text.replace(/ *\t[ \t]*/g, '\t').replace(/ {2,}/g, ' ').trim(),
+      text: text.replace(/[\u2002\u2003]/g, '  ').replace(/ *\t[ \t]*/g, '\t').trim().replace(WIDE, '$1\t').replace(/ {2,}/g, ' '),
       page, x: row[0].x - over, right: last.x + last.w - over,
       gap: drop > leading * 1.22 || drop < 0,
       italic: every(ITALIC), bold: every(BOLD),

@@ -31,3 +31,11 @@ describe('what recognisers do to a line', () => {
     expect(joinPieces(['I want to go home now.', 'I never said that.'])).toBe('I want to go home now. I never said that.')
   })
 })
+
+describe('words printed with letters left out', () => {
+  it.each([['I lov’d him.', 'I loved him'], ['He’s gone o’er the hill.', "he's gone over the hill"], ['You ne’er came back.', 'you never came back'], ['Y’know, I like it here.', 'you know I like it here'],
+    ['It’s jus’ me.', "it's just me"], ['Dammit, Jack.', 'damn it Jack'], ['C’mere.', 'come here'], ['He cry’d for ev’ry pow’r.', 'he cried for every power'], ['G’night.', 'good night'], ['G’night.', 'goodnight'],
+  ])('%s heard as %s is right', (t, said) => expect(grade(t, said).score).toBe(100))
+  it.each([['He’s here.', 'hers here'], ['I lov’d him.', 'I love him'], ['He can’t.', 'he cant not']])('%s heard as %s is not', (t, said) => expect(grade(t, said).score).toBeLessThan(90))
+  it('doesn’t let the same extra word pass twice as a restart', () => expect(grade('Rich, poor, it makes no difference to me.', 'not rich, not poor, it makes no difference to me').score).toBeLessThan(80))
+})

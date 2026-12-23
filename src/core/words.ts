@@ -69,6 +69,7 @@ export const CASUAL = new Map(Object.entries({
   "'em": 'them', "'cause": 'because', cause: 'because', cuz: 'because', coz: 'because', cos: 'because', "'cos": 'because', "'bout": 'about', "'til": 'till', "'till": 'till',
   "'round": 'around', "ol'": 'old', "an'": 'and', "'n'": 'and', "'n": 'and', "n'": 'and', "o'": 'of', "wi'": 'with', ya: 'you', yer: 'your', "'er": 'her', "'im": 'him', "'e": 'he',
   "'is": 'his', "'ave": 'have', "'ere": 'here', "'nother": 'another', "'course": 'course', "'kay": 'okay', "'fraid": 'afraid', "'scuse": 'excuse', "s'pose": 'suppose', "t'": 'the', "th'": 'the',
+  "g'night": 'goodnight', "g'bye": 'goodbye', "jus'": 'just', yeh: 'yeah', "ta'en": 'taken', "'gainst": 'against', "'twixt": 'betwixt', "'neath": 'beneath', "'mongst": 'amongst', "'pon": 'upon', "'tween": 'between',
 }))
 
 /** (No prototype on these lookups: "constructor" is a word too.)
@@ -77,6 +78,7 @@ export const LOOSE: Record<string, string[]> = { __proto__: null as never,
   gonna: ['going to'], wanna: ['want to', 'want a'], gotta: ['got to', 'have got to', 'got a'], gimme: ['give me'], lemme: ['let me'], kinda: ['kind of'], sorta: ['sort of'],
   outta: ['out of'], dunno: ['do not know', 'i do not know'], "y'all": ['you all'], coulda: ['could have'], shoulda: ['should have'], woulda: ['would have'], musta: ['must have'], hafta: ['have to'],
   "c'mon": ['come on'], "d'you": ['do you'], "d'ya": ['do you'], whatcha: ['what are you', 'what do you'], gotcha: ['got you'], innit: ['is not it'], lotta: ['lot of'], lotsa: ['lots of'], betcha: ['bet you'], "more'n": ['more than'],
+  "g'night": ['good night', 'goodnight'], "g'bye": ['good bye', 'goodbye'], "y'know": ['you know'], "c'mere": ['come here'], dammit: ['damn it'], goddammit: ['god damn it'], whaddya: ['what do you'], didja: ['did you'], dontcha: ['do not you'], wouldja: ['would you'], couldja: ['could you'], "i'th'": ['in the'], "o'th'": ['of the'], "is't": ['is it'], "was't": ['was it'], "to't": ['to it'], "for't": ['for it'], "on't": ['on it', 'of it'],
   usedta: ['used to'], oughta: ['ought to'], helluva: ['hell of a'], alotta: ['a lot of'], tryna: ['trying to'],
 }
 export const CONTRACTED: Record<string, string[]> = { __proto__: null as never,

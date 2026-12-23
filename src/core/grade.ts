@@ -89,6 +89,9 @@ function nameTest(names: string[], words: Shown[]) {
   return { given, test: (raw: string, at: number) => given.has(raw) || (capital.has(at) && !TITLE.test(raw) && !isClosed(raw) && !/^i'/.test(raw)) }
 }
 
+/** "Lov'd", "o'er", "ev'ry": printed with letters left out, typed by a recogniser with them in. Not "he's" or "we'd", which are two words. */
+const ELIDED = /^\p{L}+'\p{L}+$/u, KEPT = /n't$|'(?:s|m|re|ve|ll)$|^(?:i|you|he|she|it|we|they|who|that|there|what|where|how)'d$/
+const filledIn = (raw: string) => new RegExp(`^${raw.replace(/y'd$/, "(?:y|i)'d").replace("'", '[a-z]{1,2}')}$`)
 export function grade(expected: string, heard: string, opts: GradeOptions = {}): Grade {
   const sense = opts.strict === 'sense'
   const shown = showWords(expected)
@@ -124,6 +127,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     if (e.num && h.num && e.num.replace(/\D/g, '') === h.num.replace(/\D/g, '') && !/\ds$/.test(e.num + h.num)) return h.digits || e.digits ? ok : { s: 'wrong', cost: we }
     if (e.raw + 'g' === h.raw && /[aeiouy].*in$/.test(e.raw) || h.raw + 'g' === e.raw && /[aeiouy].*in$/.test(h.raw)) return ok
     if (SHORT[h.raw]?.includes(e.raw)) return ok
+    if (ELIDED.test(e.raw) && !KEPT.test(e.raw) && filledIn(e.raw).test(h.raw)) return ok
     if (h.raw === 'until' && /^'?till?$/.test(e.raw)) return ok
     const eCas = CASUAL.get(e.raw), hCas = CASUAL.get(h.raw)
     if (eCas && (eCas === h.raw || eCas === hCas)) return ok
@@ -305,7 +309,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
       whole = ahead || behind
     }
     // Back to the start of a line with an "um" in it: the second go lands in two places, but each word is one they had said before.
-    if (!whole && added > run.L) whole = Array.from({ length: run.L }, (_, k) => s + k).every(k => H[k + added]?.key === H[k].key || H[k - added]?.key === H[k].key)
+    if (!whole && added > 2 && added > run.L) whole = Array.from({ length: run.L }, (_, k) => s + k).every(k => H[k + added]?.key === H[k].key || H[k - added]?.key === H[k].key)
     const part = !whole && Math.max(back, fwd) >= Math.min(2, run.L - 1) && Math.max(back, fwd) > 0 && run.L > 1
     let cost = 0
     for (let k = s; k < e; k++) {

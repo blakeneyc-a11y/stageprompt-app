@@ -76,3 +76,18 @@ it('Back on a line that opens the section gives its cue again', async () => {
   expect(log).toHaveLength(2)
   s.stop()
 })
+
+it.each(['line?', 'Line, please.', 'Sorry, line?'])('half a line, then “%s”, then the rest of it, is the whole line in Cues too', async call => {
+  const line = L('ned', 'I took the boat out past the point, and when the wind dropped I sat there under the blanket.')
+  const scene: Scene = { id: 's', title: 'T', items: [L('ada', 'Where did you go?'), line, L('ada', 'I see.')] }, got: [number, boolean][] = [], goes = [`I took the boat out past the point ${call}`, 'and when the wind dropped I sat there under the blanket']
+  for (const mode of ['run', 'cues'] as const) {
+    let n = 0; got.length = 0
+    const s = createSession({ play: playOf([scene]), scene, mode, help: 'hidden', ...(mode === 'cues' && { lines: [{ scene, line }] }), settings: DEFAULT_SETTINGS, onAttempt: (_: LineItem, a: { score: number; prompted?: boolean }) => { got.push([a.score, !!a.prompted]) } }, {
+      sleep: () => tick(15), player: { play: async () => 'ended', speak: async () => 'ended', stop() {}, pause() {}, resume() {} },
+      listener: { start: async (o: { onSpoken?: (n: number) => void }) => { o.onSpoken?.(1); return n < 2 ? { said: goes[n++], ms: 1 } : new Promise(() => {}) }, finish() {}, cancel() {} },
+    } as never)
+    s.start(); for (let i = 0; i < 400 && !got.length; i++) await tick(5)
+    s.stop()
+    expect([mode, got[0]]).toEqual([mode, [100, true]])
+  }
+})
