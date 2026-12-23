@@ -369,6 +369,9 @@ const withLead = (runs: Parameters<typeof leadOf>[0], quiet: string | undefined,
 /** Upright (or bold) to start with, slanted to the end. */
 const sings = (row: { t: string; italic?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)), at = row.findIndex(r => r.italic && /[\p{L}\d]/u.test(r.t)); return s.length > 1 && !s[0].italic && at > 0 && s.slice(s.indexOf(row[at])).every(r => r.italic) && !/[)\]]\W*$/.test(row.map(r => r.t).join('').trim()) ? { sings: row.slice(0, at).map(r => r.t).join('').replace(/\s+/g, ' ').trim().length } : {} }
 
+/** "O'D" with "OWD" straight after it in smaller print: the middle of a name set in small capitals. */
+const smallCaps = (r: Run, next?: Run) => !!next && !/\p{Ll}/u.test(r.t) && /^\p{Lu}/u.test(next.t) && next.h < r.h * 0.95 && next.x - (r.x + r.w) < r.h * 0.12
+
 type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
 
 /** `usual` is the distance between lines elsewhere, for pages with too few lines to measure. */
@@ -415,7 +418,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
         text += between
         before.set(r, between.replace('\t', ' '))
         // After a long name the tab may leave no room at all: "ROSS" and "The king" touch, but were set apart.
-        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ -]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t) && !/^-?\p{Lu}$/u.test(r.t.trim())
+        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ -]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t) && !(/^-?\p{Lu}$/u.test(r.t.trim()) && !/^\s*\p{Ll}/u.test(row[k + 1]?.t ?? '')) && !smallCaps(r, row[k + 1]) && !/^(?:\p{Lu}['’]|Ma?c)\p{Lu}{2,}(?!\p{Ll})/u.test(r.t.trim())
         if (space > r.h * 0.9 || labelled) cells.push({ x: r.x, t: r.t })
         else cells.at(-1)!.t += between + r.t
       } else cells.push({ x: r.x, t: r.t })

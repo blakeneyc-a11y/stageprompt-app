@@ -59,3 +59,21 @@ test('an aside in bold with the name is kept as an acting note', async () => {
   const p = [par(run('SCENE ONE', 'b')), ...talk.map(([n, s], i) => par(run(i === 3 ? `${n} (considering): ` : `${n}: `, 'b'), run(s)))]
   expect(outline((await quickRead({ name: 'h.docx', bytes: makeDocx(p.join('')) })).play)).toContain('maureen: {(considering)} What does that say?')
 })
+test.each([['DET. REYES', 'LT. COLE', 'FR. BRENNAN'], ['Det. Reyes', 'Lt. Cole', 'Fr. Brennan']])('a shortened rank is part of the name (%s)', async (...who) => {
+  const say = ['Then why are there two?', 'Nobody told me.', 'I heard the bell.']
+  const text = 'SCENE ONE\n\n' + Array.from({ length: 12 }, (_, i) => `${who[i % 3]}: ${say[i % 3]}`).join('\n\n')
+  const { play } = await quickRead({ text })
+  expect(play.characters.map(c => c.name.toLowerCase())).toEqual(who.map(w => w.toLowerCase().replace('.', '')))
+  expect(outline(play).filter(l => /: (Then why|Nobody|I heard)/.test(l))).toHaveLength(12)
+})
+test('a song set in under a name is sung, not a direction (PDF)', async () => {
+  const rows: Row[] = [{ x: 180, t: 'SCENE ONE', f: 'b' }]
+  for (let k = 0; k < 4; k++) talk.forEach(([n, s], i) => {
+    rows.push({ x: 200, t: n, up: 10 })
+    if (i === 3) { for (const v of ['The river ran over the garden wall', 'And carried the kettle away', 'And nobody came to the door at all', 'On the wettest day of May']) rows.push({ x: 110, t: v }) } else rows.push({ x: 72, t: s }, { x: 72, t: 'And that is all I have to say about it.' })
+    if (i === 5) rows.push({ x: 72, t: '(The rain gets heavier.)', up: 10 })
+  })
+  const pages: Row[][] = []; for (let i = 0; i < rows.length; i += 26) pages.push(rows.slice(i, i + 26))
+  const { play } = await quickRead({ name: 'i.pdf', bytes: await makePdf(pages) })
+  expect(outline(play).filter(l => l.startsWith('[') && /river|kettle|nobody came|wettest/.test(l))).toEqual([])
+})

@@ -347,7 +347,8 @@ function castList(lines: TextLine[]): Front {
     const t = lines[i].text
     if (headingOf(t) || isSettingHeading(t)) break
     // "VANYA. Is it still raining?" The list ran straight into the play.
-    const opens = lines[i].gap && out.entries.length > 1 ? headAlone(lines[i]) ?? headBeside(lines[i]) : undefined
+    const ours = (l?: TextLine) => { const h = l && headBeside(l); return !!h && out.entries.some(e => !e.passing && nameKey(e.name) === nameKey(h.label)) }
+    const opens = (lines[i].gap || (ours(lines[i]) && lines.slice(i + 1, i + 4).some(ours))) && out.entries.length > 1 ? headAlone(lines[i]) ?? headBeside(lines[i]) : undefined
     if (opens && out.entries.some(e => !e.passing && nameKey(e.name) === nameKey(opens.label)) && (/^[^\t]{1,40}\./.test(t) || t === opens.label)) break
     // "ACTOR FOUR plays the Inspector and the Baker"
     const does = HIRED_PLAYS.exec(t)
@@ -380,7 +381,7 @@ function castList(lines: TextLine[]): Front {
       out.lines.add(i)
       continue
     }
-    if (m && name && (lines[i].gap || !out.entries.length || lines[i].x <= lines[at + 1].x + 6 || name === name.toUpperCase())) {
+    if (m && name && (lines[i].gap || !out.entries.length || (known(name) && /^\s*[\t:]/.test(t.slice(m[1].length))) || lines[i].x <= lines[at + 1].x + 6 || name === name.toUpperCase())) {
       const pair = SAME_ACTOR.test(m[2]) ? name.split(/\s+(?:and|AND|&)\s+/) : [name]
       // The second time a name opens a line, the play has begun.
       const colon = /^\s*:/.test(t.slice(m[1].length))
@@ -555,11 +556,14 @@ type Layout = {
   seen: number[]
 }
 
-const TITLE = '(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS|MISS|DR|ST|SIR|LADY|LORD|PROF|REV|CAPT|SGT)\\.?\\s+'
+// "DET. REYES" and "Lt. Cole": the stop belongs to the title. "Col" and "Gen" are also people, so in small letters theirs needs a colon, a tab or the line's end after the name.
+const RANK = 'Det|Lt|Lieut|Insp|Supt|Cpl|Pvt|Pte|Cmdr|Cdr', RANK_TOO = 'Col|Gen|Maj|Fr|Sr|Br|Bro|Sen|Gov|Dep|Const'
+const NAMED = "\\p{Lu}[\\p{L}'’\\-]+(?: \\p{Lu}[\\p{L}'’\\-]+)?\\s*(?:[:\\t(\\[]|$|[–—-]\\s)"
+const TITLE = `(?:(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS|MISS|DR|ST|SIR|LADY|LORD|PROF|REV|CAPT|SGT)\\.?\\s+(?:(?:van|von|de|la|der|du|le) (?=\\p{Lu}|der |la )){0,2}|(?:${RANK})\\.\\s+|(?:${RANK_TOO})\\.\\s+(?=${NAMED})|(?:${(RANK + '|' + RANK_TOO).toUpperCase()})\\.\\s+(?=\\p{Lu}['’]?\\p{Lu}))`
 const CAPS_WORD = "(?:(?:\\p{Lu}\\.){2,}|(?:\\p{Lu}\\.)+\\p{Lu}(?![\\p{L}])|[\\p{Lu}\\d#][\\p{Lu}\\d'’\\-]*)"
 // A tab is where a column ends, so no name runs across one. "1. WITCH" is a name with a number.
 const CAPS_NAME = `(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD})(?:(?: *\\.? *[&,/+] *| +(?:and +|with +|AND +)?)(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD}|of|the|OF|THE)){0,7}`
-const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +|(?:(?:of|the|in|an?|with|from|on|at|de|la|von|van|der) +){1,2})?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
+const PLAIN_NAME = `(?:${TITLE}|(?:\\p{Lu}\\. ?){1,3}(?=${NAMED})|\\d{1,2}(?:st|nd|rd|th) )?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +|(?:(?:of|the|in|an?|with|from|on|at|de|la|von|van|der) +){1,2})?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
 const ASIDE = '(?:\\s*([(\\[][^)\\]]{0,160}[)\\]]))?'
 const re = (name: string, tail: string) => new RegExp(`^(${name})(?:\\.?|,(?= \\[))${ASIDE}${tail}$`, 'u')
 const CAPS_ALONE = re(CAPS_NAME, '\\s*[:.]?(?:\\s*\\^)?')
@@ -634,7 +638,7 @@ function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
 }
 
 /** The stop after "MRS." ends the title, not the name. */
-const onlyTitle = (label: string, text: string) => /(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Capt|Sgt)$/i.test(label) && text[label.length] === '.'
+const onlyTitle = (label: string, text: string) => new RegExp(`(?:^|\\s)(?:${RANK})$`, 'i').test(label) && /^\.\s+\p{Lu}/u.test(text.slice(label.length)) && re(PLAIN_NAME, '\\s*(?:[:\\t].*)?').test(text) || /^(?:\p{Lu}\.)*\p{Lu}$/u.test(label) && text[label.length] === '.' && new RegExp(`^\\.? ?${NAMED}`, 'u').test(text.slice(label.length)) && /^\. ?\p{Lu}\p{Ll}/u.test(text.slice(label.length)) || /(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Capt|Sgt)$/i.test(label) && text[label.length] === '.'
 const CONT = /[([]\s*cont(?:[’'`]?d|inue[ds]?|inuing|\.)?\s*[)\]]/i
 /** "(CONT'D)" and "(V.O.)" are for the crew, not for someone learning the line. */
 const realAside = (a?: string) => (a && !CONT.test(a) && !/^[([]\s*(?:more|v\.?\s?o\.?|o\.?\s?[sc]\.?)\s*[)\]]$/i.test(a) ? a : undefined)
@@ -763,7 +767,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     const oneLiner = style === 'above' && i > opening && !!next && !/^(?:an?\s.*\b(?:play|comedy|drama|musical)\b|(?:written\s+)?by\b)/i.test(next.text) && !next.gap && !shouted(next.text) && nameKey(h.label).split(' ').length <= 3
       && (gapped ? l.gap : !before || l.gap || /[.!?…)\]”"—-]$/.test(before.text))
     // "SORIN. Somehow, my boy": one speech in the whole play, but capitals at the start of a paragraph.
-    const oneSpeech = style === 'beside' && l.gap && /^\p{Lu}{3,}[^\p{Ll}]*$/u.test(h.label)
+    const oneSpeech = style === 'beside' && l.gap && !(colons && stops.get(i) === '.') && /^\p{Lu}{3,}[^\p{Ll}]*$/u.test(h.label)
     const lone = !known && !plainMark && !oneLiner && !oneSpeech && !isGroupName(h.label) && !(CHORUS.test(nameKey(h.label)) && (l.gap || !gapped)) && count.get(nameKey(h.label)) === 1 && !listed.find(h.label)
     const parts = splitLabel(h.label), heardOf = (p: string) => (alone.get(nameKey(p)) ?? 0) > 1 || listed.find(p) !== undefined
     // "JACK AND THE BEANSTALK" on the title page is nobody speaking together.
@@ -1002,11 +1006,11 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const speechAt = (d: number) => Math.abs(d - hang) <= tol || (!hangs && Math.abs(d) <= tol) || (hangs && style === 'above' && Math.abs(d) <= tol)
   const elsewhere = lines.slice(span.from, span.to).filter((l, k) => !heads.has(k + span.from) && !headingOf(l.text) && !speechAt(rel(l)) && !(style === 'above' && heads.has(k + span.from - 1) && isBracketed(l.text)))
   const indents = wrapped && elsewhere.length >= 2
-  // Where indents clearly mark directions, trust them over the wording.
-  const sureIndents = indents && elsewhere.length > Math.max(6, (span.to - span.from) * 0.03)
   const namesUp = names.people.flatMap(p => [p.name, ...p.aliases]).map(n => n.toUpperCase()).filter(n => n.length > 1)
   const underName = new Set<TextLine>()
-  if (style === 'above') for (const i of body) for (let k = i + 1; k < span.to && !heads.has(k) && !lines[k].gap; k++) if (!isBracketed(lines[k].text)) underName.add(lines[k])
+  /** The next verse of a song: set in just as the one above it. */
+  const verseOn = (k: number) => underName.has(lines[k - 1]) && !speechAt(rel(lines[k])) && Math.abs(rel(lines[k]) - rel(lines[k - 1])) <= tol && !lines[k].italic && !/^[([]/.test(lines[k].text) && !headingOf(lines[k].text) && !isEnding(lines[k].text) && !looksLikeDirection(lines[k].text, namesUp)
+  if (style === 'above') for (const i of body) for (let k = i + 1; k < span.to && !heads.has(k) && (!lines[k].gap || verseOn(k)); k++) if (!isBracketed(lines[k].text)) underName.add(lines[k])
   const apartLines = elsewhere.filter(l => !underName.has(l)), sung = [...underName].filter(l => !l.italic && !speechAt(rel(l)) && Math.abs(rel(l)) > tol)
   const dirX = median((apartLines.length >= 2 ? apartLines : elsewhere).map(rel))
   /** Songs in italics: slanted from the name on, or all that stands under a name. */
@@ -1027,7 +1031,10 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     if (!heads.get(i)!.rest) { let e = k; while (e < span.to && !heads.has(e) && !lines[e].gap) e++; if (!lean(lines[e - 1])) continue }
     for (let end = 0; k < span.to && !heads.has(k) && lean(lines[k]) && !(lines[k].gap && looksLikeDirection(lines[k].text, namesUp)) && !(paras && looksLikeDirection(lines[k].text, namesUp)); k++) { if (lines[k].gap && ![lines[k - 1].x, lines[k - 1].cells?.[1]?.x].some(x => x !== undefined && Math.abs(lines[k].x - x) <= 3)) break; song.add(lines[k]); end++ }
   }
-  const songX = sung.length >= 4 && Math.abs(median(sung.map(rel)) - dirX) > tol ? median(sung.map(rel)) : undefined
+  // Where indents clearly mark directions, trust them over the wording.
+  const sureIndents = indents && (sung.length && !apartLines.length ? 0 : elsewhere.length) > Math.max(6, (span.to - span.from) * 0.03)
+  // With no direction set apart anywhere, words set in under a name can only be sung.
+  const songX = sung.length && !apartLines.length || sung.length >= 4 && Math.abs(median(sung.map(rel)) - dirX) > tol ? median(sung.map(rel)) : undefined
   const italics = lines.slice(span.from, span.to).some(l => l.italic)
   // If plain print stands apart and directions are in italics, that print is somebody talking.
   const leaning = elsewhere.length > 2 && elsewhere.filter(l => l.italic).length > elsewhere.length * 0.5
