@@ -43,3 +43,19 @@ test('a sound cue that wraps stays a cue (PDF)', async () => {
   expect(said.filter(l => /^\w+:.*GRAVEL/.test(l))).toEqual([])
   expect(said.filter(l => /GRAVEL PATH/.test(l))).toHaveLength(3)
 })
+test('Narrators 1 to 5 speaking in turn are people, not page numbers', async () => {
+  const say = ['Once there was a town.', 'It had one shop.', 'The shop had one bell.', 'Nobody rang it.', 'Until now.']
+  const text = 'SCENE ONE\n\n' + Array.from({ length: 15 }, (_, i) => `NARRATOR ${(i % 5) + 1}\n${say[i % 5]}`).join('\n\n') + '\n\nMAYOR\nWho rang?\n\nMAYOR\nWell?'
+  expect(outline((await quickRead({ text })).play).filter(l => /^narrator-\d:/.test(l))).toHaveLength(15)
+})
+test('a mixed-case name with small words in it is a speaker', async () => {
+  const some: [string, string][] = [['Ghost of Christmas Past', 'Rise, and walk with me.'], ['Scrooge', 'I should fall.'], ['Man in the Coat', 'Good evening.'], ['Boy with a Slate', 'He can’t hear you.']]
+  const p = [par(run('SCENE ONE', 'b')), ...[...some, ...some, ...some].map(([n, s]) => par(run(`${n}: `, 'b'), run(s)))]
+  const said = outline((await quickRead({ name: 'g.docx', bytes: makeDocx(p.join('')) })).play).filter(l => /: /.test(l))
+  expect(said).toHaveLength(12)
+  expect(said[3]).toMatch(/^boy-with-a-slate: He can/)
+})
+test('an aside in bold with the name is kept as an acting note', async () => {
+  const p = [par(run('SCENE ONE', 'b')), ...talk.map(([n, s], i) => par(run(i === 3 ? `${n} (considering): ` : `${n}: `, 'b'), run(s)))]
+  expect(outline((await quickRead({ name: 'h.docx', bytes: makeDocx(p.join('')) })).play)).toContain('maureen: {(considering)} What does that say?')
+})

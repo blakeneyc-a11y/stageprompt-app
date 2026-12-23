@@ -415,7 +415,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
         text += between
         before.set(r, between.replace('\t', ' '))
         // After a long name the tab may leave no room at all: "ROSS" and "The king" touch, but were set apart.
-        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ ]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t) && !/^\p{Lu}$/u.test(r.t.trim())
+        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ -]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t) && !/^-?\p{Lu}$/u.test(r.t.trim())
         if (space > r.h * 0.9 || labelled) cells.push({ x: r.x, t: r.t })
         else cells.at(-1)!.t += between + r.t
       } else cells.push({ x: r.x, t: r.t })

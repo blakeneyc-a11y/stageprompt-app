@@ -165,7 +165,7 @@ export function isGroupName(label: string): boolean {
 }
 
 export function splitLabel(label: string): string[] {
-  return nameLike(label).split(/\s*(?:&|\/|\+|,|;)\s*(?:and\s+)?|\s+and\s+|\s+AND\s+|\s+with\s+/).map(s => s.trim()).filter(Boolean)
+  return nameLike(label).split(/\s*(?:&|\/|\+|,|;)\s*(?:and\s+)?|\s+and\s+|\s+AND\s+|\s+with\s+(?!(?:an?|the)\s)/).map(s => s.trim()).filter(Boolean)
 }
 const nameLike = (label: string) => label.replace(/[([][^)\]]*[)\]]?/g, ' ').replace(/[:.]\s*$/, m => (m.startsWith(':') ? '' : m)).trim()
 

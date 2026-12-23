@@ -164,7 +164,9 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
     if (m) return add(m[2] ?? m[3], Number(m[1] ?? m[4]), [i])
     if (/^\d{1,4}$/.test(l.text)) for (const j of [i - 1, i + 1]) if (lines[j] && !lines[j].gap && !/[.!?…,;:”"’)-]$/.test(lines[j].text) && lines[j].text.length < 60 && /\p{L}{2}/u.test(lines[j].text)) add(lines[j].text, Number(l.text), [i, j])
   })
-  for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
+  // "NARRATOR 1" to "NARRATOR 5", speaking in turn, count up too. But pages lie a page apart, and no number comes round again.
+  const turned = (all: { n: number; at: number[] }[]) => new Set(all.map(x => x.n)).size > all.length * 0.8 && median(all.slice(1).map((x, k) => x.at[0] - all[k].at[0])) >= 6
+  for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && turned(all) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
   lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text) && !ownNumber(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
   const heads: number[][] = []
@@ -557,7 +559,7 @@ const TITLE = '(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS
 const CAPS_WORD = "(?:(?:\\p{Lu}\\.){2,}|(?:\\p{Lu}\\.)+\\p{Lu}(?![\\p{L}])|[\\p{Lu}\\d#][\\p{Lu}\\d'’\\-]*)"
 // A tab is where a column ends, so no name runs across one. "1. WITCH" is a name with a number.
 const CAPS_NAME = `(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD})(?:(?: *\\.? *[&,/+] *| +(?:and +|with +|AND +)?)(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD}|of|the|OF|THE)){0,7}`
-const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +)?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
+const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +|(?:(?:of|the|in|an?|with|from|on|at|de|la|von|van|der) +){1,2})?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
 const ASIDE = '(?:\\s*([(\\[][^)\\]]{0,160}[)\\]]))?'
 const re = (name: string, tail: string) => new RegExp(`^(${name})(?:\\.?|,(?= \\[))${ASIDE}${tail}$`, 'u')
 const CAPS_ALONE = re(CAPS_NAME, '\\s*[:.]?(?:\\s*\\^)?')
@@ -617,7 +619,9 @@ function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   if (l.lead && l.lead.length < l.text.length && !/^[([]/.test(l.text)) {
     const label = l.lead.replace(/[:.\s–—-]+$/, '')
     const rest = l.text.slice(l.lead.length).replace(/^\s*(?:[:.](?!\.))?\s*(?:[–—-](?=\s))?\s*/, '')
-    if (labelOk(label) && rest && (re(PLAIN_NAME, '').test(label) || re(CAPS_NAME, '').test(label))) return { label, rest }
+    // "**ANN (rising):** Good night.": the aside is set in the name's own face.
+    const m = re(CAPS_NAME, '').exec(label) ?? re(PLAIN_NAME, '').exec(label)
+    if (labelOk(label) && rest && m) return m[2] ? { label: m[1], aside: realAside(m[2]), rest, cont: CONT.test(m[2]) } : { label, rest }
   }
   const caps = CAPS_BESIDE.exec(l.text)
   if (caps && !onlyTitle(caps[1], l.text) && labelOk(caps[1]) && SAYS.test(caps[3])) return { label: caps[1], aside: realAside(caps[2]), rest: caps[3], cont: CONT.test(caps[2] ?? '') }
