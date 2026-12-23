@@ -28,6 +28,8 @@ export type ListenOptions = {
   expectedWords: number
   /** Names in the play, so the transcriber spells them right. */
   names?: string[]
+  /** There is a pause written into this one, or two speeches run together, so a silence late on isn't the end either. */
+  pauses?: boolean
   /** 0 to 1, about 25 times a second. */
   onLevel?: (level: number) => void
   /** Words so far. Browser engine only. */
@@ -56,6 +58,8 @@ const PACE = 2.6
 /** And a slow one: someone still finding the words is only part-way through when a quick speaker would be done. */
 const SLOW = 2.2
 const NO_SPEECH_MS = 12_000
+/** With no working meter nobody can say whether they've begun, so allow time for the whole line. */
+const blindFor = (words: number) => Math.max(NO_SPEECH_MS, (words / SLOW) * 1000 + 4000)
 /** Actors pause in the middle of a line, so silence counts for less until most of it is out. */
 const EARLY = 2.2
 export const hardCap = (words: number) => Math.max(20_000, (words / PACE) * 3000 + 10_000)
@@ -80,13 +84,15 @@ export class EndOfLine {
   private state: EndState = 'waiting'
   private need: number
   private cap: number
+  private blind: number
 
-  constructor(expectedWords: number, private patience: number, private floor?: number) {
+  constructor(expectedWords: number, private patience: number, private floor?: number, pauses = false) {
     // A one-word line is over almost as soon as it starts; don't hold it to a proportion.
-    this.need = expectedWords <= 3 ? 150 : Math.max(300, (expectedWords / SLOW) * 720)
+    this.need = pauses ? Infinity : expectedWords <= 3 ? 150 : Math.max(300, (expectedWords / SLOW) * 720)
     // Nobody pauses in the middle of "No."
-    if (expectedWords <= 3) this.patience *= .75
+    if (expectedWords <= 3 && !pauses) this.patience *= .75
     this.cap = hardCap(expectedWords)
+    this.blind = blindFor(expectedWords)
   }
 
   /** The room's noise in dB, worth passing to the next line's detector. */
@@ -101,17 +107,19 @@ export class EndOfLine {
     this.last = now
     this.peak = Math.max(this.peak, level)
 
-    const db = 20 * Math.log10(Math.max(level, 1e-5))
-    this.smooth = this.window.length ? this.smooth + (db - this.smooth) * Math.min(1, dt / 50) : db
-    this.window.push({ t: now, db: this.smooth })
-    while (this.window[0].t < now - 3000) this.window.shift()
-
-    if (!this.settled) {
-      if (now - this.began >= 400) this.settle()
-    } else this.hear(this.smooth, dt, now, this.threshold())
+    // No room is perfectly silent. Exactly nothing is a gap in the sound, and says nothing about the noise here.
+    if (level > 0) {
+      const db = 20 * Math.log10(Math.max(level, 1e-5))
+      this.smooth = this.window.length ? this.smooth + (db - this.smooth) * Math.min(1, dt / 50) : db
+      this.window.push({ t: now, db: this.smooth })
+      while (this.window[0].t < now - 3000) this.window.shift()
+      if (!this.settled) {
+        if (now - this.window[0].t >= 400) this.settle()
+      } else this.hear(this.smooth, dt, now, this.threshold())
+    } else this.run = 0
 
     const quiet = now - (this.lastVoice ?? now)
-    if (this.state === 'waiting' && now - this.began >= NO_SPEECH_MS) this.state = 'silent'
+    if (this.state === 'waiting' && now - this.began >= (this.peak ? NO_SPEECH_MS : this.blind)) this.state = 'silent'
     else if (now - this.began >= this.cap) this.state = 'cap'
     else if (this.state === 'speaking' && quiet >= this.patience * (this.talkedMs >= this.need ? 1 : EARLY)) this.state = 'done'
     return this.state
@@ -123,7 +131,8 @@ export class EndOfLine {
     const { low, high } = this.spread()
     const steady = high - low < 9 && high < -28
     // Loud from the first instant with no gaps is someone already talking, unless it's just a loud steady room.
-    this.floor = this.floor !== undefined ? Math.min(this.floor, low) : steady ? low : Math.min(low, -45)
+    // A steady room is believed even when it's noisier than it was for the last line.
+    this.floor = steady ? low : Math.min(this.floor ?? -45, low)
     const line = this.threshold()
     let prev = this.window[0].t
     for (const s of this.window) { this.hear(s.db, s.t - prev, s.t, line); prev = s.t }
@@ -162,7 +171,7 @@ export class EndOfWords {
   private began?: number
   private changed?: number
   private text = ''
-  constructor(private expectedWords: number, private patience: number) {}
+  constructor(private expectedWords: number, private patience: number, private pauses = false) {}
 
   heard(text: string, now: number) {
     this.began ??= now
@@ -173,7 +182,7 @@ export class EndOfWords {
     if (now - this.began >= hardCap(this.expectedWords)) return 'cap'
     if (this.changed === undefined) return now - this.began >= NO_SPEECH_MS ? 'silent' : 'waiting'
     const count = this.text.split(/\s+/).filter(Boolean).length
-    const most = count >= Math.max(1, Math.floor(this.expectedWords * 0.8))
+    const most = !this.pauses && count >= Math.max(1, Math.floor(this.expectedWords * 0.8))
     // Recognisers report words a little after they are spoken.
     return now - this.changed >= 400 + this.patience * (most ? 1 : EARLY) ? 'done' : 'speaking'
   }
@@ -304,7 +313,7 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
       setMicSession(false)
     },
 
-    async start({ expectedWords, names, onLevel, onSpoken }) {
+    async start({ expectedWords, names, pauses, onLevel, onSpoken }) {
       current?.cancel()
       closed = false
       let asked: 'finish' | 'cancel' | undefined
@@ -316,9 +325,10 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
       // Cancelled, or overtaken by another line, while the permission box was up.
       if (asked === 'cancel' || current !== early) return { said: '', ms: 0, cancelled: true }
 
-      const rec = recorder(s)
+      let rec: MediaRecorder
+      try { rec = recorder(s) } catch (e) { current = undefined; throw micProblem(e) }
       const chunks: Blob[] = []
-      const ear = new EndOfLine(expectedWords, patience, room)
+      const ear = new EndOfLine(expectedWords, patience, room, pauses)
       const samples = new Float32Array(meter?.fftSize ?? 0)
       const abort = new AbortController()
       const from = now()
@@ -452,12 +462,12 @@ function browserListener(cfg: { patience: number; lang?: string }): Listener {
     cancel() { current?.cancel() },
     close() { current?.cancel(); setMicSession(false) },
 
-    start({ expectedWords, onLevel, onPartial }) {
+    start({ expectedWords, pauses, onLevel, onPartial }) {
       current?.cancel()
       const Rec = recogniser()
       if (!Rec) return Promise.reject(micProblem('service-not-allowed'))
       setMicSession(true)
-      const ear = new EndOfWords(expectedWords, patience)
+      const ear = new EndOfWords(expectedWords, patience, pauses)
       const android = /android/i.test(agent())
       const from = now()
 
@@ -468,7 +478,7 @@ function browserListener(cfg: { patience: number; lang?: string }): Listener {
         let live = ''
         let over = false, closing = false, quickEnds = 0, startedAt = 0, glow = 0
         let retry: ReturnType<typeof setTimeout> | undefined, guard: ReturnType<typeof setTimeout> | undefined
-        const all = () => [...kept, live].filter(Boolean).join(' ')
+        const all = () => joinPieces([...kept, live])
 
         const wrap = (tell: () => void) => {
           if (over) return

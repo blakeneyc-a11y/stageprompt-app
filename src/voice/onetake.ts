@@ -15,7 +15,8 @@ const wordsOf = (plain: string) => plain.toLowerCase().match(/[\p{L}\p{N}'’]+/
 /** Lines this short, and only when no part of them sounds like the rest: in "Oh, no" or "Come on, come on" two goes that sound alike are the line. */
 export function mayDouble(plain: string): boolean {
   const w = wordsOf(plain)
-  if (w.length === 1) return !/\p{L}-\p{L}/u.test(plain)
+  // "Papa" is the same sound twice to begin with.
+  if (w.length === 1) return !/\p{L}-\p{L}/u.test(plain) && !/^(\p{L}{2,4})\1$|^m[ao]mm?a$|^p[ao]pp?a$/u.test(w[0])
   return w.length > 1 && w.length <= 5 && w.slice(1).every((x, i) => x !== w[i] && alike(sound(w.slice(0, i + 1).join('')), sound(w.slice(i + 1).join(''))) < .5)
 }
 

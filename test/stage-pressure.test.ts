@@ -40,7 +40,7 @@ function hands(items: Scene['items'], cfg: Partial<Config> = {}, more: Partial<D
     async stopTalking() { const e = ear!; ear = undefined; e.o.onSpoken?.(1); await tick(); return { marks: async (t: string) => { e.ok({ said: t, ms: 1 }); await tick() } } },
     async say(t: string) { await (await this.stopTalking()).marks(t) },
     async silence() { const e = ear!; ear = undefined; e.ok({ said: '', ms: 1 }); await tick() },
-    listening: () => !!ear,
+    listening: () => !!ear, asked: () => ear?.o,
   }
 }
 
@@ -183,4 +183,66 @@ it('says which line is only the cue, even when it’s mine', async () => {
   expect(h.s.view()).toMatchObject({ item: mine, cue: true })
   await h.end()
   expect(h.s.view()).toMatchObject({ item: line, cue: false, phase: 'yours' })
+})
+
+it('doesn’t mark the half they had when they say nothing after the rest is given', async () => {
+  const h = hands([L('ned', 'I walked the whole way home with the lamp unlit and the dog behind me.'), L('ada', 'And?')])
+  h.s.start(); await tick()
+  await h.say('I walked the whole way home line'); await h.end()
+  await h.silence()
+  expect(h.attempts).toEqual([])
+  expect(h.s.view()).toMatchObject({ phase: 'yours', given: { mid: true } })
+  await h.say('with the lamp unlit and the dog behind me')
+  expect(h.attempts).toEqual([{ score: 100, prompted: true }])
+})
+it('never lets the marks for an earlier go replace a later one', async () => {
+  const h = hands([L('ned', 'The boat is ready.'), L('ada', 'Then go.'), L('ned', 'I will.')])
+  h.s.start(); await tick()
+  const early = await h.stopTalking()
+  h.s.back(); await tick()
+  const later = await h.stopTalking()
+  await later.marks('The boat is ready')
+  await early.marks('The boat is')
+  expect(h.attempts.map(a => a.score === 100)).toEqual([true, false])
+  expect(h.s.view().results.map(r => r.grade.score)).toEqual([100])
+  h.s.stop()
+})
+it('allows for a silence that is written in', async () => {
+  const split: LineItem = { ...L('ned', ''), segs: [{ k: 'say', t: 'I have thought about it.' }, { k: 'dir', t: 'He sits.' }, { k: 'say', t: 'No.' }] }
+  const asked = async (items: Scene['items']) => { const h = hands(items); h.s.start(); await tick(); const o = h.asked(); h.s.stop(); return o?.pauses }
+  expect(await asked([split])).toBe(true)
+  expect(await asked([L('ned', 'I have thought about it.'), D('Beat.'), L('ned', 'No.')])).toBe(true)
+  expect(await asked([L('ned', 'I have thought about it.')])).toBe(false)
+})
+it('uses the recording of a line for “Line!” and “Hear it”, directions inside it or not', async () => {
+  const split: LineItem = { ...L('ned', ''), segs: [{ k: 'say', t: 'I have thought about it.' }, { k: 'dir', t: 'He sits.' }, { k: 'say', t: 'No.' }] }
+  const run = async (cfg: Partial<Config>, act: (h: ReturnType<typeof hands>) => Promise<void>) => {
+    const keys: string[] = [], h = hands([split], cfg, { audio: { ensure: async p => { keys.push(p.key); return new Blob(['x']) }, prefetch: async () => {} } })
+    h.s.start(); await tick(); await act(h); h.s.stop()
+    return keys
+  }
+  const saved = await run({ mode: 'listen' }, async () => {})
+  expect(saved).toHaveLength(1)
+  expect((await run({}, async h => { h.s.prompt(); await tick(); h.s.prompt(); await tick() })).at(-1)).toBe(saved[0])
+  expect(await run({ stopOnSlip: true }, async h => { await h.say('I haven’t'); h.s.hear(); await tick() })).toEqual(saved)
+})
+it('marks a line in a drill when Next is pressed before the marks are in', async () => {
+  const items = [L('ned', 'The boat is ready.'), L('ned', 'Then we should go.')], scene = { id: 's', title: 'T', items }
+  const h = hands(items, { mode: 'cues', help: 'hidden', lines: items.map(line => ({ scene, line })) })
+  h.s.start(); await tick()
+  const late = await h.stopTalking()
+  expect(h.phase()).toBe('checking')
+  h.s.next(); await late.marks('The boat is late')
+  expect(h.attempts).toHaveLength(1)
+  expect(h.phase()).not.toBe('feedback')
+  h.s.stop()
+})
+it('gives the last line when asked, even while what was said is being checked', async () => {
+  const h = hands([L('ned', 'The boat is ready.')])
+  h.s.start(); await tick()
+  await h.stopTalking()
+  expect(h.phase()).toBe('checking')
+  h.s.prompt(); await tick()
+  expect(h.spokenAloud).toEqual([expect.stringMatching(/^The boat/)])
+  h.s.stop()
 })

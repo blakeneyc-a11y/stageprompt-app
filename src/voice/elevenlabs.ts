@@ -119,8 +119,10 @@ const RETRY_DIRECT = 5 * 60_000
 let route: Route = DIRECT
 /** Whether the way in use has ever answered. Until it has, a failure may only mean it is blocked, and nothing was made. */
 let proven = false
+/** The way that worked has just failed. It may be blocked now, or only a bad moment, and asking for something free tells which. */
+let lost = false
 /** For tests. */
-export const resetRoute = () => { route = DIRECT; relayed = 0; proven = false }
+export const resetRoute = () => { route = DIRECT; relayed = 0; proven = false; lost = false }
 
 const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError'
 const aborted = () => new DOMException('Stopped', 'AbortError')
@@ -132,6 +134,7 @@ const aborted = () => new DOMException('Stopped', 'AbortError')
  */
 export async function elFetch(path: string, init: RequestInit = {}, costs = false): Promise<Response> {
   if (route === PROXY && Date.now() - relayed > RETRY_DIRECT) { route = DIRECT; proven = false }
+  if (costs && lost) await elFetch('/v1/voices?page_size=1', { headers: { 'xi-api-key': new Headers(init.headers).get('xi-api-key') ?? '' }, signal: init.signal })
   const order: Route[] = costs && proven ? [route] : route === DIRECT ? [DIRECT, PROXY] : [PROXY, DIRECT]
   let raw = ''
   for (const base of order) {
@@ -145,12 +148,14 @@ export async function elFetch(path: string, init: RequestInit = {}, costs = fals
       if (base === PROXY && route !== PROXY) relayed = Date.now()
       route = base
       proven = true
+      lost = false
       return res
     } catch (e) {
       if (isAbort(e) || init.signal?.aborted) throw aborted()
       raw = String((e as Error)?.message ?? e)
     }
   }
+  if (order.length === 1) lost = true
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   throw new VoiceError(
     'network',

@@ -108,7 +108,9 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
   const compare = (e: Token, h: Token, we: number, wh: number): Mark => {
     const ok: Mark = { s: 'ok', cost: 0 }
     const close = (f: number): Mark => ({ s: 'close', cost: f * Math.max(we, .1) })
-    if (e.raw === 'mhm' && /^(uh+|hu+h|h?m+)$/.test(h.raw)) return close(.4)
+    if (e.raw === 'mhm' && h.raw === 'mhm') return ok
+    // "Uh-uh" is a no.
+    if (e.raw === 'mhm' && !h.twin && /^(uh+|hu+h|h?m+)$/.test(h.raw)) return close(.4)
     if (e.filler) { if (h.filler || /^(a|ah|oh|her|the)$/.test(h.raw)) return ok }
     else if (h.filler) return e.raw === 'a' ? ok : /^(ah|oh|eh|or|of|are|her)$/.test(e.raw) ? close(.2) : { s: 'wrong', cost: we + .05 }
     if (e.stutter && !h.stutter && e.key !== h.key) return { s: 'wrong', cost: 3 }
@@ -144,7 +146,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     return { s: 'wrong', cost: wrong.cost - .009 * x }
   }
   const ids = (keys: string[]) => { const seen = new Map<string, number>(); return keys.map(k => seen.get(k) ?? (seen.set(k, seen.size), seen.size - 1)) }
-  const eId = ids(E.map(e => `${e.raw}|${e.name}|${e.stutter}`)), hId = ids(H.map(h => `${h.raw}|${h.sym}|${h.stutter}`))
+  const eId = ids(E.map(e => `${e.raw}|${e.name}|${e.stutter}|${e.filler}`)), hId = ids(H.map(h => `${h.raw}|${h.sym}|${h.stutter}|${h.twin}|${h.filler}`))
   const memo: Mark[] = []
   const pair = (i: number, j: number): Mark => memo[eId[i] * m + hId[j]] ??= compare(E[i], H[j], wE[i], wH[j])
 

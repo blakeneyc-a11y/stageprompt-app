@@ -209,12 +209,25 @@ describe('a dropped answer that may already have been charged for', () => {
     await make().tts(line)
     expect(calls).toHaveLength(2)
   })
+  it('asks for something free first after a failure, and goes through the relay when the way that worked is now blocked', async () => {
+    const c = make()
+    await c.tts(line)
+    answer = x => { if (x.url.startsWith('https')) throw new TypeError('blocked'); return x.url.includes('text-to-speech') ? mp3() : ok({ voices: [] }) }
+    expect(await kindOf(c.tts(line))).toBe('network')
+    await c.tts(line)
+    expect(calls.map(x => x.url.replace(/\?.*/, ''))).toEqual([
+      expect.stringContaining('https://api.elevenlabs.io/v1/text-to-speech'), expect.stringContaining('https://api.elevenlabs.io/v1/text-to-speech'),
+      'https://api.elevenlabs.io/v1/voices', '/el/v1/voices', expect.stringContaining('/el/v1/text-to-speech'),
+    ])
+  })
   it('gives a line being marked one more try, not four', async () => {
     const c = make()
     answer = () => ok({ text: 'hello' })
     await c.transcribe(new Blob(['x']))
     answer = () => { throw new TypeError('dropped') }
     expect(await kindOf(c.transcribe(new Blob(['x'])))).toBe('network')
-    expect(calls).toHaveLength(3)
+    expect(calls.filter(x => x.url.includes('speech-to-text'))).toHaveLength(2)
+    answer = () => ok({ text: 'hello' })
+    expect(await c.transcribe(new Blob(['x']))).toBe('hello')
   })
 })

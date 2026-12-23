@@ -38,7 +38,8 @@ function Stage({ b }: { b: Booking }) {
   }, { player, audio: lineAudio(), listener: b.listener }), [b])
   const v = useSyncExternalStore(session.subscribe, session.view)
   // The page it was started from is the one before this, so going back leaves no second copy of it behind.
-  const back = () => { if (b.home === undefined) go(playPath(b.play.id), true); else history.back() }
+  const left = useRef(false)
+  const back = () => { if (left.current) return; left.current = true; if (b.home === undefined) go(playPath(b.play.id), true); else history.back() }
 
   useEffect(() => {
     let live = true

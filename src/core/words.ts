@@ -48,7 +48,7 @@ mind mined, minor miner, missed mist, moan mown, moose mousse, morning mourning,
 peak peek pique, peal peel, pedal peddle, peer pier, plain plane, pleas please, plum plumb, pole poll, poor pour pore, pray prey, presence presents, principal principle, prince prints, profit prophet, rack wrack, right's rights
 scull skull, shake sheikh, shear sheer, shoe shoo, shoot chute, side sighed, sink sync, slow sloe, staid stayed, stile style, storey story, sundae sunday, sword soared, tacks tax, taught taut tort, tents tense, tic tick, tucks tux
 waive wave, we'll wheel, we've weave, we'd weed, they'd thayd, wet whet, wood's woods, yoke yolk, you'll yule, who'd hood, accept except, affect effect, formally formerly, ensure insure, access excess, lightning lightening, loose lose, dessert desert, breath breadth
-okay ok k, mister mr, missus mrs missis, doctor dr, saint st, professor prof, sergeant sgt, captain capt, etcetera etc, versus vs, dad's dads, mom mum, ma'am mam maam, mommy mummy, moms mums, mama momma mamma, papa poppa, yay yea, hurray hooray hurrah
+okay ok k, miss ms, mister mr, missus mrs missis, doctor dr, saint st, professor prof, sergeant sgt, captain capt, etcetera etc, versus vs, dad's dads, mom mum, ma'am mam maam, mommy mummy, moms mums, mama momma mamma, papa poppa, yay yea, hurray hooray hurrah
 hey hay, ha hah, haha hahaha, ah aah ahh, oo ooh, shh sh, argh aargh agh, ow ouch, whoa woah wo, mhm mmhm mmhmm uhhuh mhmm, gray grey, check cheque, curb kerb, plow plough, draft draught, program programme, jewelry jewellery, pajamas pyjamas
 theater theatre, center centre, centers centres, theaters theatres, meter metre, meters metres, liter litre, fiber fibre, somber sombre, specter spectre, luster lustre, caliber calibre, skeptical sceptical, skeptic sceptic, mustache moustache, cozy cosy, jail gaol, license licence
 defense defence, offense offence, pretense pretence, practice practise, judgment judgement, aging ageing, maneuver manoeuvre, donut doughnut, whiskey whisky, yogurt yoghurt, catalog catalogue, dialog dialogue, learned learnt, dreamed dreamt, burned burnt, spelled spelt, leaped leapt
@@ -58,7 +58,7 @@ goodbye goodby, hello hallo hullo, catherine katherine kathryn, jon john, steven
 
 /** Different small words a recogniser mixes up in running speech. Shown, but hardly marked down. */
 const NEAR = `a/an and/an and/in and/n of/off our/are this/these who/whom them/him's women/woman men/man round/around toward/towards anyway/anyways
-  while/whilst among/amongst uh/oh uh/ah ah/oh oh/ooh ha/huh have/of ma'am/mom ma'am/mum miss/ms`.trim().split(/\s+/).flatMap(p => { const [a, b] = p.split('/'); return [`${a} ${b}`, `${b} ${a}`] })
+  while/whilst among/amongst uh/oh uh/ah ah/oh oh/ooh ha/huh have/of ma'am/mom ma'am/mum`.trim().split(/\s+/).flatMap(p => { const [a, b] = p.split('/'); return [`${a} ${b}`, `${b} ${a}`] })
 export const NEAR_PAIRS = new Set(NEAR)
 
 /** Interchangeable in life, but not what is written. */

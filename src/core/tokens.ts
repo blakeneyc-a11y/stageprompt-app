@@ -27,6 +27,8 @@ export type Token = {
   filler?: boolean
   /** "w-" in "w-what": printed stutters need not be heard. */
   stutter?: boolean
+  /** One of two the same in a row: "uh uh", which is no hum of agreement. */
+  twin?: boolean
   neg?: boolean
   closed?: boolean
 }
@@ -70,14 +72,16 @@ const th = (n: number) => {
   return n + (t > 10 && t < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')
 }
 
-type Piece = { raw: string; at: number[]; num?: string; lead?: string; digits?: boolean; sym?: boolean; stutter?: boolean }
+type Piece = { raw: string; at: number[]; num?: string; lead?: string; digits?: boolean; sym?: boolean; stutter?: boolean; /** Two hums that may be an answer or only a pause for thought. */ hum?: boolean }
 
-/** "Uh huh", "uh-huh" and "mm, hmm" are one word however they are spelt. */
+/** "Uh huh", "uh-huh" and "mm-hmm" are one word however they are spelt. "Mm, hmm" may be, and "Uh, hmm, the boat" isn't. */
 function joinUhHuh(ps: Piece[]): Piece[] {
   const out: Piece[] = []
   for (const p of ps) {
     const last = out.at(-1)
-    if (last && /^h(uh+|m+)$/.test(p.raw) && /^(u+h+|m{2,}|mh)$/.test(last.raw)) out[out.length - 1] = { raw: 'mhm', at: [...new Set([...last.at, ...p.at])] }
+    const yes = last && (/^huh+$/.test(p.raw) && /^(u+h+|m{2,}|mh)$/.test(last.raw) || /^hm+$/.test(p.raw) && /^(m{2,}|mh)$/.test(last.raw))
+    const oneWord = last && last.at.some(a => p.at.includes(a))
+    if (yes || (oneWord && /^h(uh+|m+)$/.test(p.raw) && /^u+h+$/.test(last.raw))) out[out.length - 1] = { raw: 'mhm', at: [...new Set([...last!.at, ...p.at])], ...(!oneWord && /^hm/.test(p.raw) && { hum: true }) }
     else out.push(p)
   }
   return out
@@ -180,7 +184,7 @@ export function toTokens(words: Shown[], names?: (raw: string, shown: number) =>
     const stumble = (only.includes("'") || (closed && !isNegative(only))) && next?.raw === only && p.at[0] !== next.at[0] && !!words[p.at[0]].glue
     return {
       ...p, stutter: p.stutter || stumble, num, key, flat, snd: num && p.digits ? '' : sound(only), closed, neg: isNegative(only),
-      filler: FILLERS.has(only), name: !num && !p.stutter && !!names?.(only, p.at[0]),
+      filler: FILLERS.has(only) || !!p.hum, twin: /^(u+h+|m+)$/.test(only) && (next?.raw === only || ps[i - 1]?.raw === only), name: !num && !p.stutter && !!names?.(only, p.at[0]),
     }
   })
 }

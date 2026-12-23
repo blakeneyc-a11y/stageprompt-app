@@ -164,6 +164,13 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let unclear = false
   /** The line that was last sent back because nothing in it could be made out. */
   let missed = ''
+  /** Every go at a line has a number, so marks that arrive late never replace a newer go's. */
+  let goes = 0
+  const newest = new Map<string, number>()
+  type Go = { n: number; help: Help }
+  const newGo = (): Go => ({ n: ++goes, help })
+  /** Next was pressed while a line was still being checked: mark it, and don't stop to show it. */
+  let hurry = false
   let answer: ((how: 'again' | 'next') => void) | undefined
   let typedLine: ((t: string) => void) | undefined
   let tapped: (() => void) | undefined
@@ -180,6 +187,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
     run++
     hearing++
     silences = 0
+    hurry = false
     answer = undefined
     typedLine = undefined
     tapped = undefined
@@ -250,10 +258,14 @@ export function createSession(cfg: Config, deps: Deps): Session {
   /** Waits for the actor. Resolves with what was heard, or typed. */
   async function hearThem(line: LineItem, text: string, r: number, onSpoken?: (ms: number) => void): Promise<string> {
     await steady(r)
+    hurry = false
     set({ phase: 'yours', partial: '' })
     if (!deps.listener) return new Promise<string>(ok => { typedLine = ok })
+    // A direction in the middle ("He sits.") or a second speech run on is a silence that belongs there.
+    const says = line.segs.map(s => s.k === 'say' && !!s.t.trim()), whole = countWords(spoken(line)), many = countWords(text)
+    const pauses = many > whole || (many === whole && says.slice(says.indexOf(true), says.lastIndexOf(true)).includes(false))
     const heard = await deps.listener.start({
-      expectedWords: Math.max(1, countWords(text)), names: namesIn(spoken(line), play),
+      expectedWords: Math.max(1, countWords(text)), names: namesIn(text, play), pauses,
       onLevel: n => { if (r === run) level(n) },
       onPartial: t => { if (r === run) set({ partial: t }) },
       onSpoken: ms => { if (r === run) { onSpoken ? onSpoken(ms) : set({ phase: 'checking' }) } },
@@ -263,17 +275,21 @@ export function createSession(cfg: Config, deps: Deps): Session {
     return saidOnce(heard.said, text)
   }
 
-  const record = (line: LineItem, g: Grade, prompted: boolean) => {
+  const record = (line: LineItem, g: Grade, prompted: boolean, go: Go) => {
     const result: Result = { line, grade: g, prompted }
     // Marks for the line before can land after this one was prompted, and what they had of it still counts.
     if (carry.id === line.id) carry = { id: '', text: '' }
-    cfg.onAttempt?.(line, { at: now(), mode, score: g.score, said: g.said, help, prompted }, g)
-    set({ last: result, notice: undefined, results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
+    cfg.onAttempt?.(line, { at: now(), mode, score: g.score, said: g.said, help: go.help, prompted }, g)
+    if (go.n < (newest.get(line.id) ?? 0)) return result
+    newest.set(line.id, go.n)
+    // Being asked to take a line again stays up until that line is in. Marks being read stay put too.
+    set({ ...(!answer && { last: result }), ...((view.notice !== AGAIN || missed === line.id) && { notice: undefined }), results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
     return result
   }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
   async function feedback(r: number): Promise<'again' | 'next'> {
+    if (hurry) { hurry = false; return 'next' }
     set({ phase: 'feedback' })
     const how = await new Promise<'again' | 'next'>(ok => { answer = ok })
     check(r)
@@ -282,11 +298,19 @@ export function createSession(cfg: Config, deps: Deps): Session {
 
   /** Shows the marks for a moment and goes on, unless they ask to hear the line: then it waits. */
   async function flash(ms: number, r: number): Promise<'again' | 'next'> {
+    if (hurry) return feedback(r)
     set({ phase: 'feedback' })
     const h = hearing
     await sleep(ms)
     await steady(r)
     return hearing === h ? 'next' : feedback(r)
+  }
+
+  /** The speech as it stands in the script when `text` is all of it, so a recording of it is used again. Otherwise just those words. */
+  function asWritten(line: LineItem, text: string): LineItem[] {
+    if (text === spoken(line)) return [line]
+    const turn = drill ? [] : turnFrom(Math.max(0, items.indexOf(line))).lines
+    return turn[0] === line && turn.map(spoken).join(' ') === text ? turn : [{ ...line, segs: [{ k: 'say', t: text }] }]
   }
 
   /** Speaks the opening phrase (or the next few words, if they had some of it), then the whole line the second time. */
@@ -295,7 +319,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const left = had && restOf(mark(text, had))
     const words = next === 1 ? opening(left || text) : text
     set({ reveal: next, phase: 'playing', given: { text: words, mid: !!left } })
-    for (const p of clips([{ ...line, segs: [{ k: 'say', t: words }] }], true, false)) await sound(p, r)
+    for (const p of clips(asWritten(line, words), true, false)) await sound(p, r)
   }
 
   // ---- a scene, straight through ----
@@ -349,7 +373,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       prompted = false
       if (turn.length > 1) set({ target: text })
       readyAhead(end + 1)
-      const shown = view.reveal
+      const shown = view.reveal, go = newGo()
       const settle = (said: string) => {
         let full = had ? `${had} ${said}` : said
         let g = mark(text, full)
@@ -358,9 +382,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
         if (g.calledForLine || (said && mark(text, said).calledForLine)) return 'line' as const
         // "What is it… line?" Keep the part they had and give them the rest.
         if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && g.score < SLIP) return { kept: full.replace(LINE_AT_END, '') }
-        if (!said && !had) return 'nothing' as const
-        if (turn.length === 1) return record(item, g, wasPrompted)
-        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), wasPrompted))
+        if (!said) return 'nothing' as const
+        if (turn.length === 1) return record(item, g, wasPrompted, go)
+        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), wasPrompted, go))
         return parts.reduce((a, b) => (b.grade.score < a.grade.score ? b : a))
       }
       const giveUpAndPrompt = (kept = had) => launch(async r2 => {
@@ -376,7 +400,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         check(r)
         if (unclear) { set({ notice: UNCLEAR }); nudged = false; at = end; continue }
         if (out === 'line') return giveUpAndPrompt()
-        if (out === 'nothing') { if (nudge(text)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
+        if (out === 'nothing') { if (nudge(text, had)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
         nudged = false
         if ('kept' in out) return giveUpAndPrompt(out.kept)
         if (cfg.stopOnSlip && out.grade.score < SLIP) { set({ last: out }); if (await feedback(r) === 'again') { at--; continue } }
@@ -389,7 +413,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       const moved = await new Promise<'on' | 'nothing' | 'stale'>((ok, no) => {
         let gone = false
         const comeBack = (kept?: string) => { ok('stale'); if (view.phase !== 'finished') void steady(r).then(() => giveUpAndPrompt(kept), () => {}) }
-        hearThem(item, text, r, () => { gone = true; pending++; ok('on') }).finally(() => { if (gone) pending-- }).then(said => {
+        hearThem(item, text, r, () => { gone = true; go.help = help; pending++; ok('on') }).finally(() => { if (gone) pending-- }).then(said => {
           const out = settle(said)
           // They have pressed something since. What they said still counts.
           if (r !== run) return ok('stale')
@@ -420,16 +444,18 @@ export function createSession(cfg: Config, deps: Deps): Session {
       })
       if (moved === 'stale') throw new Stale()
       check(r)
-      if (moved === 'nothing') { if (nudge(text)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
+      if (moved === 'nothing') { if (nudge(text, had)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
       nudged = false
       at = end
     }
     await close(r)
 
     /** First silence: show how it starts. Second: they've probably walked away. */
-    function nudge(text: string): boolean {
+    function nudge(text: string, had: string): boolean {
       if (nudged) { walkedOff(); return true }
       nudged = keep = true
+      // They have the words to go on with already.
+      if (had && view.given) { set({ notice: 'I didn’t hear anything. Carry on from where you were.' }); return false }
       set({ reveal: Math.max(1, view.reveal) as 1 | 2, given: { text: opening(text) }, notice: 'I didn’t hear anything, so here’s how it starts.' })
       return false
     }
@@ -464,18 +490,19 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       skipCue = false
       set({ item: line, before: cue.at(-1), cue: false })
-      const said = await hearThem(line, text, r)
+      const go = newGo(), said = await hearThem(line, text, r)
       check(r)
       const g = mark(text, said)
       if (unclear) { set({ notice: UNCLEAR }); prompted = false; justSaid = line.id; silences = 0; continue }
       if (said) silences = 0
       else if (++silences > 2) return walkedOff()
+      if (!said && hurry) { prompted = false; continue }
       if (!said || g.calledForLine) {
         await giveLine(line, text, r)
         skipCue = true; prompted = true; at--
         continue
       }
-      const out = record(line, g, prompted)
+      const out = record(line, g, prompted, go)
       prompted = false
       justSaid = line.id
       const fine = g.score >= 95 && !out.prompted
@@ -500,9 +527,10 @@ export function createSession(cfg: Config, deps: Deps): Session {
           set({ item: line, before: cue.at(-1), at, total: queue.length, target: s.text, fade: s.fade, reveal: 0, partial: '', step: { at: stepAt, total: steps.length, label: s.label } })
           if (final) for (const c of cue) if (isLine(c)) { set({ phase: 'playing' }); await perform(c, r, true) }
         }
-        let prompted = told, g: Grade
+        let prompted = told, g: Grade, go: Go
         told = false
         for (;;) {
+          go = newGo()
           const said = await hearThem(line, s.text, r)
           check(r)
           g = mark(s.text, said)
@@ -513,7 +541,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
           await giveLine(line, s.text, r)
         }
         if (unclear) { set({ notice: UNCLEAR }); continue }
-        if (final) record(line, g, prompted)
+        if (final) record(line, g, prompted, go)
         else set({ last: { line, grade: g, prompted }, notice: undefined })
         if (await (g.score >= 92 ? flash(700, r) : feedback(r)) === 'again') stepAt--
       }
@@ -586,6 +614,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
     next() {
       set({ notice: undefined })
       if (view.phase === 'feedback' && reply('next')) return
+      if (mode === 'cues' && view.phase === 'checking' && !hurry) { hurry = true; return }
       carry = { id: '', text: '' }
       if (!drill && view.cue && leadingLine()) { ledIn = true; return launch(main) }
       if (mode === 'build') { stepAt++; const line = queue[at]; if (line && stepAt >= buildSteps(spoken(line.line)).length) { at++; stepAt = 0 } }
@@ -618,6 +647,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
     finish() { set({ notice: undefined }); launch(close) },
     done() { const t = tapped; tapped = undefined; if (t) t(); else deps.listener?.finish() },
     prompt() {
+      // The scene may have run off its end while the last line is still being checked.
+      if (!drill && at >= items.length) at = view.at
       const line = current()
       if (!line || !mine(line)) return
       const text = view.target ?? spoken(line)
@@ -638,7 +669,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       const r = run, h = ++hearing
       deps.player.stop()
       const still = () => { check(r); if (h !== hearing) throw new Stale() }
-      void (async () => { for (const p of clips([{ ...line, segs: [{ k: 'say', t: text }] }], true, false)) await sound(p, r, still) })().catch(() => {})
+      void (async () => { for (const p of clips(asWritten(line, text), true, false)) await sound(p, r, still) })().catch(() => {})
     },
     typed(text) { const t = typedLine; typedLine = undefined; t?.(text) },
     setHelp(h) { if (mode !== 'offbook') { help = h; set({}) } },

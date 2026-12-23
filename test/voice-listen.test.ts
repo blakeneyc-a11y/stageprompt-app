@@ -86,6 +86,27 @@ describe('EndOfLine', () => {
     const { at } = run(new EndOfLine(30, 1400), trace([{ quiet: 500 }, { say: 8400 }, { quiet: 1300 }, { say: 8300 }, { quiet: 5000 }]))
     expect(at).toBeGreaterThan(18_500)
   })
+  it('gives a written pause the longer wait however late it comes', () => {
+    const parts = trace([{ quiet: 500 }, { say: 7000 }, { quiet: 2000 }, { say: 900 }, { quiet: 5000 }])
+    expect(run(new EndOfLine(20, 1200), parts).at).toBeLessThan(9500)
+    expect(run(new EndOfLine(20, 1200, undefined, true), parts).at).toBeGreaterThan(10_400)
+  })
+  it('allows the whole of a long line when the meter is dead, and no more than usual when it works', () => {
+    expect(run(new EndOfLine(60, 1200), Array(1000).fill(0)).at).toBeGreaterThan(30_000)
+    expect(run(new EndOfLine(4, 1200), Array(1000).fill(0)).at).toBeLessThan(12_500)
+    expect(run(new EndOfLine(60, 1200), trace([{ quiet: 40_000 }])).at).toBeLessThan(12_500)
+  })
+  it('is not thrown by a microphone that starts with, or drops to, exactly nothing', () => {
+    const none = (ms: number) => Array(ms / 40).fill(0) as number[]
+    const waiting = run(new EndOfLine(10, 1200), [...none(400), ...trace([{ quiet: 9000 }])])
+    expect(waiting.state).toBe('waiting')
+    const { state, at } = run(new EndOfLine(10, 1200), [...none(400), ...trace([{ quiet: 1000 }, { say: 3800 }, { quiet: 5000 }])])
+    expect(state).toBe('done'); expect(at).toBeGreaterThan(6200); expect(at).toBeLessThan(6900)
+    expect(run(new EndOfLine(10, 1200), [...trace([{ quiet: 800 }, { say: 3800 }]), ...none(4000)]).state).toBe('done')
+  })
+  it('is not fooled when the room is noisier than it was for the line before', () => {
+    expect(run(new EndOfLine(6, 1200, -62), trace([{ quiet: 9000 }], { room: -40 })).state).toBe('waiting')
+  })
   it('hears a quiet speaker', () => {
     expect(run(new EndOfLine(8, 1200), trace([{ quiet: 800 }, { say: 3000 }, { quiet: 4000 }], { room: -65, voice: -40 })).state).toBe('done')
   })
