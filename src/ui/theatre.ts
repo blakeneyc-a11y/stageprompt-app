@@ -42,7 +42,7 @@ export async function book(b: Request, typeInstead = false, still = () => true):
   if (engine !== 'type') {
     // iPhones mute the first microphone when a second one opens. The run that had it is over by now.
     shut(booking?.listener)
-    listener = createListener({ engine, client: voiceKit()?.client, patience: getSettings().patience })
+    listener = createListener({ engine, client: voiceKit()?.client, patience: getSettings().patience, onTaken: () => interrupted?.() })
     try { await listener.warmUp() } catch (e) { shut(listener); throw e }
   }
   if (!still()) { shut(listener); return false }

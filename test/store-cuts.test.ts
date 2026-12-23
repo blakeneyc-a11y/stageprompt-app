@@ -161,3 +161,12 @@ it('a director who goes back to acting keeps the notes nobody else was sent', as
   await fresh(); await savePlay(other); await importFile(sent); await update(p => setCut(p, 'l3', true), 4000); const back = await castFile()
   await fresh(); await savePlay(director); await importFile(back); expect((await getPlay('p1'))!.notes).toHaveLength(1)
 })
+
+for (const how of ['done', 'private'] as const) it(`a note marked ${how}, sent, and opened up again outlasts the actor's older copy`, async () => {
+  const step = async (f: (p: Play) => Play, t: number) => { const m = vi.spyOn(Date, 'now').mockImplementation(() => t); await update(f, t); m.mockRestore() }
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const first = await castFile(); let actor = (await getPlay('p1'))!
+  await fresh(); await importFile(first); await step(p => ({ ...p, view: 'director' }), 1500); await step(p => saveNote(p, note), 2000); await step(p => saveNote(p, { ...note, [how]: true }), 3000); const sent = await castFile(); let director = (await getPlay('p1'))!
+  await fresh('k'); await savePlay(actor); await importFile(sent); await step(says('l1', 'Dear Sirs.'), 4000); const back = await castFile()
+  await fresh(); await savePlay(director); await step(p => saveNote(p, note), 5000); await importFile(back)
+  expect((await getPlay('p1'))!.notes?.map(n => n.text)).toEqual([note.text])
+})

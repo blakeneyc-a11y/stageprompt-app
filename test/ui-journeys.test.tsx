@@ -339,6 +339,7 @@ describe('waiting for my turn', () => {
       expect(heard.join()).not.toContain('number Three')
       speechSynthesis.speak = slow
       await say('My turn again at last')
+      await new Promise(ok => setTimeout(ok, 450))
       await press('Finish here')
       await see('2 lines marked')
     } finally { speechSynthesis.speak = speak }

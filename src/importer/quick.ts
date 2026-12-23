@@ -1145,7 +1145,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     const open: boolean = !!para && unclosed(para.text)
     const breaks = !para || CUE.test(l.text) || (!wrapped && !open) || (!open && (
       (indent !== para.indent && (indents || hangs) && !(l.italic && para.italic && !l.gap) && !(turn && indent !== 'other' && para.indent !== 'other')) || (italics && !!l.italic !== para.italic && para.indent !== 'speech' ) || (italics && !!l.italic !== para.italic && (l.gap || stopsShort(lines[i - 1], l)))
-      || (italics && !!l.italic !== para.italic && /[.!?…—–)”"’'-]$/.test(para.text) && /^\W*\p{Lu}/u.test(l.text))
+      || (italics && !!l.italic !== para.italic && (/[.!?…—–)”"’'-]$/.test(para.text) || roomFor(lines[i - 1], l)) && /^\W*\p{Lu}/u.test(l.text))
       || (/^[([]/.test(l.text) && (/[.!?…)\]”"]$/.test(para!.text) || (roomFor(lines[i - 1], l) && standsAlone(l.text, [])))) || isBracketed(para!.text)
       || (!sureIndents && !l.gap && stopsShort(lines[i - 1], l) && looksLikeDirection(l.text, [...capsNames, ...letterNames]))
       || (l.gap && !(turn && !/[.!?:…—”"')\]]$/.test(para.text)))))

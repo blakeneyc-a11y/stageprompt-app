@@ -209,8 +209,8 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
           : b.live ? (yours && myTurn ? <div className="acts"><Btn kind="main" onClick={s.done}>They’ve said it</Btn></div> : null)
           : yours && (myTurn || v.phase === 'playing' || v.phase === 'loading')
             ? <div className="acts"><Btn onClick={s.prompt}>{v.reveal === 0 ? 'Line!' : 'Give me all of it'}</Btn>{b.listener && <Btn kind="main" disabled={v.phase !== 'yours'} onClick={s.done}>{v.phase === 'checking' ? 'Checking…' : 'I’ve finished'}</Btn>}</div>
-            : through && !yours && !moreOfMine && !v.cue ? <div className="ahead"><Btn onClick={finish}>Finish here</Btn></div>
-            : through && !yours && moreOfMine && untilMine(b.scene.items, v.at, me) > 2 ? <div className="ahead"><Skip onClick={skipToMine} /></div>
+            : through && !yours && !moreOfMine && !v.cue ? <div className="ahead"><Late onClick={finish}>Finish here</Late></div>
+            : through && !yours && moreOfMine && untilMine(b.scene.items, v.at, me) > 2 ? <div className="ahead"><Late onClick={skipToMine}>Skip to my next line</Late></div>
             : null}
         <div className="transport">
           <IconBtn icon="prev" label="Back a line" onClick={s.back} />
@@ -235,9 +235,9 @@ const bare = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
 
 /** The prompt desk's cue light: red for stand by, green for go, breathing with your voice while you speak. */
 /** It comes up where “I’ve finished” was, so a press meant for that one doesn't count. */
-function Skip({ onClick }: { onClick: () => void }) {
+function Late({ onClick, children }: { onClick: () => void; children: string }) {
   const [born] = useState(() => performance.now())
-  return <Btn onClick={() => { if (performance.now() - born > 400) onClick() }}>Skip to my next line</Btn>
+  return <Btn onClick={() => { if (performance.now() - born > 400) onClick() }}>{children}</Btn>
 }
 
 function Lamp({ v, yours, s, typing, live, listening }: { v: View; yours: boolean; s: Session; typing: boolean; live: boolean; listening: boolean }) {

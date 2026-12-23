@@ -110,7 +110,7 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--hot); }
 .reading { display: grid; gap: 14px; justify-items: center; text-align: center; padding: 24px 0; } .reading .bar { width: 100%; } .reading .mouth { width: min(56vw, 240px); --lip: var(--hot) !important; }
 .who { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .who button { width: 100%; height: 100%; padding: 8px 14px 14px; border-radius: 24px; background: var(--gel); color: var(--on-gel); display: grid; justify-items: center; text-align: center; gap: 2px; align-content: start; }
-.who .mouth { width: 74%; } .who b { font: 400 21px/1.08 var(--show); font-size: min(21px, calc(210px / var(--long, 1))); overflow-wrap: anywhere; } .who span { font-size: 14px; font-weight: 600; }
+.who .mouth { width: 74%; } .who b { font: 400 21px/1.08 var(--show); font-size: min(21px, calc(190px / var(--long, 1))); overflow-wrap: anywhere; } .who span { font-size: 14px; font-weight: 600; }
 .who [aria-pressed=false] .mouth { opacity: .45; } .who [aria-pressed=true] { box-shadow: 0 0 0 4px var(--bg), 0 0 0 8px var(--ink); }
 .tracks { display: grid; gap: 10px; } .tracks button { width: 100%; display: flex; align-items: center; gap: 22px; padding: 14px 18px; border-radius: 24px; background: var(--panel); } .tracks .faces .tile { width: 46px; height: 46px; border-color: var(--panel); }
 .tracks b { display: block; font: 400 20px/1.2 var(--show); } .tracks small { font-size: 14px; color: var(--soft); }

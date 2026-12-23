@@ -126,3 +126,12 @@ test('"Scene Two" in tightly pasted text is a scene, not the end of a speech', a
   const { play } = await quickRead({ text: ['Scene One', ...some, long, 'to myself that it was a very odd time to be coming home.', ...some, 'Scene Two', ...some, long, 'to myself that it was late.', ...some].join('\n') })
   expect(play.scenes).toHaveLength(2); expect(outline(play).join(' ')).not.toMatch(/six\. Scene/i)
 })
+
+test('a PDF with no full stops: the italic direction under a speech is not said', async () => {
+  const say = ['You left it on', 'I turned it off', 'It was on when I came down and the house smelled of it', 'Well then', 'Don’t'], dirs = ['She looks at him.', 'A long silence.', 'He puts his coat on.', 'Rain.']
+  const pages = [0, 1, 2].map(p => Array.from({ length: 14 }, (_, i): Row[] => [{ x: 60, t: i % 2 ? 'TOM' : 'MAYA', f: 'b', up: 5 }, { x: 60, t: say[(i + p) % 5] }, ...(i % 4 === 3 ? [{ x: 60, t: dirs[(i + p) % 4], f: 'i' as const }] : [])]).flat())
+  // Full-width lines, so that the others can be seen to stop short.
+  for (const p of pages) for (let i = 0; i < 6; i++) p.push({ x: 60, t: i % 2 ? 'TOM' : 'MAYA', f: 'b', up: 5 }, { x: 60, t: 'It was on when I came down this morning and the whole house smelled of it and you were asleep' })
+  const { play } = await quickRead({ name: 'a.pdf', bytes: await makePdf(pages) })
+  expect([...said(play, 'tom'), ...said(play, 'maya')].filter(s => /looks at him|long silence|coat on|Rain/.test(s))).toEqual([])
+})

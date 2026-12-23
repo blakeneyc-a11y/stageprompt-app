@@ -32,7 +32,7 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
       // Finished and deleted notes go from the cast's phones too.
       binned: [...(play.binned ?? []), ...(play.notes ?? []).filter(n => n.done || n.private).map(n => n.id)].slice(-1000),
       // Passed on by a castmate, it is still the director's copy of that day.
-      ...(play.received && play.view !== 'director' && play.copyAt !== undefined && (play.scriptAt ?? 0) <= play.copyAt && { updatedAt: play.copyAt }), received: undefined, copyAt: play.copyAt, notesAt: undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done).map(n => ({ ...n, own: undefined })) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
+      ...(play.received && play.view !== 'director' && play.copyAt !== undefined && (play.scriptAt ?? 0) <= play.copyAt && { updatedAt: play.copyAt }), received: undefined, copyAt: play.copyAt, notesAt: play.view === 'director' ? undefined : play.received ? play.copyAt : play.notesAt, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done).map(n => ({ ...n, own: undefined })) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
   })
   const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}`, json = JSON.stringify(file)
   if (!withAudio && !forCast) return { name: `${name}.play.json`, blob: new Blob([json], { type: 'application/json' }) }
@@ -141,9 +141,9 @@ const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = [], binned
 }
 /** Only someone directing can delete a note. For an actor these are the director's, who may have put one back on the list since. */
 const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !mine.notes?.some(n => n.id === id && (n.private || (n.own && n.done))) && !theirs.notes?.some(n => n.id === id && (mine.received || (n.changedAt ?? 0) > (mine.notesAt ?? mine.updatedAt)))))
-/** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
+/** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. Nor one put back since the copy the sender had. */
 const notesFromDirector = (mine: Play, theirs: Play) =>
-  !mine.received || mine.view === 'director' ? joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || !theirs.binned?.includes(n.id)), binnedAfter(mine, theirs))
+  !mine.received || mine.view === 'director' ? joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || !theirs.binned?.includes(n.id) || (n.changedAt ?? 0) > (theirs.notesAt ?? Infinity)), binnedAfter(mine, theirs))
     : joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || n.own), binnedAfter(mine, theirs))
 /** Acting notes and takes made on one device and not yet on the other were paid for once. Where both have one, the later take stands, then the later copy. */
 const keepActing = (other: Play, newer: boolean, own: boolean) => {

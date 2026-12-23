@@ -235,7 +235,7 @@ export function micProblem(e: unknown): VoiceError {
   return new VoiceError(/^not-allowed|NotAllowed|Security/.test(name) ? 'no-permission' : 'other', say, { raw: name })
 }
 
-export function createListener(cfg: { engine: Engine; client?: Pick<VoiceClient, 'transcribe'>; patience: number; lang?: string }): Listener {
+export function createListener(cfg: { /** The phone has taken the microphone: a call, or Siri. */ onTaken?: () => void; engine: Engine; client?: Pick<VoiceClient, 'transcribe'>; patience: number; lang?: string }): Listener {
   return cfg.engine === 'elevenlabs' ? recordingListener(cfg) : browserListener(cfg)
 }
 
@@ -244,7 +244,7 @@ type Session = { finish(): void; cancel(): void }
 
 // ---------------------------------------------------------------- record, then transcribe
 
-function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; patience: number }): Listener {
+function recordingListener(cfg: { onTaken?: () => void; client?: Pick<VoiceClient, 'transcribe'>; patience: number }): Listener {
   let stream: MediaStream | undefined
   let opening: Promise<MediaStream> | undefined
   let ctx: AudioContext | undefined
@@ -282,6 +282,7 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
         })
         if (closed) { s.getTracks().forEach(t => t.stop()); throw new VoiceError('other', 'Listening was turned off.') }
         stream = s
+        for (const t of s.getAudioTracks()) t.addEventListener?.('mute', () => setTimeout(() => { if (t.muted && stream === s && current) cfg.onTaken?.() }, 250))
         if (ctx) {
           meter = ctx.createAnalyser()
           meter.fftSize = 2048

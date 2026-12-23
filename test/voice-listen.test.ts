@@ -217,6 +217,17 @@ describe('recording listener', () => {
     l.close()
     expect(track.stop).toHaveBeenCalled()
   })
+  it('says so when a call takes the microphone in the middle of a line, and not for a blip', async () => {
+    let onMute = () => {}
+    const phone = Object.assign(track, { muted: false, addEventListener: (on: string, f: () => void) => { if (on === 'mute') onMute = f } }) as unknown as { muted: boolean }
+    const taken = vi.fn(), l = createListener({ engine: 'elevenlabs', client: { transcribe }, patience: 1000, onTaken: taken })
+    await l.warmUp()
+    phone.muted = true; onMute(); await vi.advanceTimersByTimeAsync(400); expect(taken).not.toHaveBeenCalled(); phone.muted = false
+    void l.start({ expectedWords: 9 }).catch(() => {}); await vi.advanceTimersByTimeAsync(300); await speakFor(400)
+    phone.muted = true; onMute(); phone.muted = false; await vi.advanceTimersByTimeAsync(400); expect(taken).not.toHaveBeenCalled()
+    phone.muted = true; onMute(); await vi.advanceTimersByTimeAsync(400); expect(taken).toHaveBeenCalledTimes(1)
+    phone.muted = false; l.close()
+  })
   it('does not pay to transcribe silence', async () => {
     const heard = make().start({ expectedWords: 4 })
     await vi.advanceTimersByTimeAsync(13_000)

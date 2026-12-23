@@ -307,7 +307,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
     // Joining in on the last few of them is not that, though: "…sold the horse", "sold the horse to that man".
     const list = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean), theirs = list(gave), mine = list(said)
     const overlaps = theirs.some((_, i) => i > 0 && theirs.slice(i).every((w, k) => mine[k] === w))
-    return x.score > g.score && (overlaps || twice(x) - twice(g) <= countWords(gave) / 2) ? { g: x, full: on } : { g, full }
+    // Said back from the first of them: that is their own go at them.
+    const echoed = mine.length > 1 && theirs.length > 1 && theirs.slice(0, 3).every((w, i) => i >= mine.length || mine[i] === w)
+    return x.score > g.score && !echoed && (overlaps || twice(x) - twice(g) <= countWords(gave) / 2) ? { g: x, full: on } : { g, full }
   }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
