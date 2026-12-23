@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { recordAttempt } from '../src/core/practice'
-import type { Attempt, CastVoice, LineItem, LineProgress, Play } from '../src/core/types'
+import { isLine, spoken, type Attempt, type CastVoice, type LineItem, type LineProgress, type Play } from '../src/core/types'
 import { exportPlay, importFile, mergePlays } from '../src/store/backup'
 import { audioKeys, clearAudio, deletePlay, getStoredAudio, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
 import { getSettings, setKeys, setSettings } from '../src/store/settings'
@@ -161,7 +161,6 @@ describe('files that are not right', () => {
     ['two lines with one id', change(p => { p.scenes[0].items[1].id = 'l2' }), /two lines share/],
     ['two characters with one id', change(p => { p.characters[1].id = 'c1' }), /two characters share/],
     ['a stranger speaking', change(p => { p.scenes[0].items[1].who = ['zz'] }), /not in the cast/],
-    ['nobody speaking', change(p => { p.scenes[0].items[1].who = [] }), /no speaker/],
     ['an odd kind', change(p => { p.scenes[0].items[0].kind = 'song' }), /not something this app knows/],
     ['a number for text', change(p => { p.scenes[0].items[0].text = 4 }), /should be text/],
     ['a huge name', change(p => { p.characters[0].name = 'x'.repeat(1e5) }), /far too long/],
@@ -172,6 +171,12 @@ describe('files that are not right', () => {
   it.each(cases)('%s', async (_, v, message) => {
     await expect(importFile(file(v))).rejects.toThrow(message)
     expect(await listPlays()).toEqual([])
+  })
+  it('gives a line with no speaker to everyone in the scene', async () => {
+    const p = await importFile(file(change(p => { p.scenes[0].items[1].who = [] })))
+    const line = p.scenes[0].items[1]
+    expect(line.kind === 'line' && line.who.length).toBeGreaterThan(0)
+    await expect(exportPlay(p.id)).resolves.toBeTruthy()
   })
   it('drops what it does not know and defuses what it does', async () => {
     const p = await importFile(file(change(p => { p.evil = 1; p.me = 'zz'; p.characters[1].voice.previewUrl = 'javascript:alert(1)'; p.scenes[0].items[1].segs[0].html = '<b>' })))
@@ -201,5 +206,33 @@ describe('character notes', () => {
     const got = mergePlays(mine, theirs)
     expect(got.characters[0].bio?.wants).toBe('Oil.')
     expect(got.scenes[0].views?.[c.id].t).toBe('You climb the stairs.')
+  })
+})
+
+describe('nothing worked for or paid for is lost when two copies meet', () => {
+  const note = (id: string, more = {}) => ({ id, kind: 'acting' as const, text: id, at: 1, ...more })
+  it('keeps a director’s own notes when they open the copy they made for the cast', () => {
+    const mine = { ...play(), view: 'director' as const, notes: [note('open'), note('secret', { private: true }), note('ticked', { done: true })] }
+    const theirs = { ...play(), notes: [note('open')] }
+    expect(mergePlays(mine, theirs, true).notes?.map(n => n.id)).toEqual(['open', 'secret', 'ticked'])
+  })
+  it('gives an actor the director’s newest list', () => {
+    expect(mergePlays({ ...play(), notes: [note('old')] }, { ...play(), notes: [note('new')] }, true).notes?.map(n => n.id)).toEqual(['new'])
+  })
+  it('keeps notes the newer copy never had', () => {
+    const mine = { ...play(), notes: [note('here')] }, theirs = { ...play(), updatedAt: play().updatedAt + 9 }
+    expect(mergePlays(mine, theirs).notes?.map(n => n.id)).toEqual(['here'])
+  })
+  it('keeps acting notes where the words are the same, and not where they have changed', () => {
+    const mine = play(), theirs = { ...play(), updatedAt: play().updatedAt + 9 }, lines = (p: Play) => p.scenes[0].items.filter(isLine)
+    for (const l of lines(mine)) l.acting = `[softly] ${spoken(l)}`
+    lines(theirs)[0].segs = [{ k: 'say', t: 'Something else.' }]
+    expect(lines(mergePlays(mine, theirs)).map(l => !!l.acting)).toEqual(lines(mine).map((_, i) => i > 0))
+  })
+  it('takes the newer speed between someone’s own devices, back to normal included, but not the director’s', () => {
+    const mine = play(), theirs = { ...play(), updatedAt: play().updatedAt + 9 }
+    mine.characters[0].pace = 1.3
+    expect(mergePlays(mine, theirs).characters[0].pace).toBeUndefined()
+    expect(mergePlays(mine, theirs, true).characters[0].pace).toBe(1.3)
   })
 })

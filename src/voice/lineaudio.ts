@@ -345,7 +345,7 @@ const byKey = new Map<string, Promise<Blob>>()
 export function once(item: Pick<PlanItem, 'key' | 'plain'>, clip: Blob): Promise<Blob> {
   if (!mayDouble(item.plain)) return Promise.resolve(clip)
   let done = byKey.get(item.key)
-  if (!done) { byKey.set(item.key, done = oneGo(clip, item.plain)); if (byKey.size > 300) byKey.delete(byKey.keys().next().value!) }
+  if (!done) { byKey.set(item.key, done = oneGo(clip, item.plain, () => byKey.delete(item.key))); if (byKey.size > 300) byKey.delete(byKey.keys().next().value!) }
   return done
 }
 
@@ -354,7 +354,7 @@ const HOPELESS = new Set(['bad-key', 'no-permission', 'out-of-credits', 'needs-p
 const asVoiceError = (e: unknown) => (e instanceof VoiceError ? e : new VoiceError('other', 'Something went wrong making that line. Try again.', { raw: String(e) }))
 
 export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioStore): LineAudio {
-  const busy = new Map<string, { blob: Promise<Blob>; urgency: { now: boolean }; waiting: AbortController; keep: boolean }>()
+  const busy = new Map<string, { blob: Promise<Blob>; urgency: { now: boolean; sent?: boolean }; waiting: AbortController; keep: boolean }>()
   /** Clips the device had no room to save: paid for, so kept while the page is open. */
   const unsaved = new Map<string, Blob>()
   let full = false
@@ -368,7 +368,7 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
       if (keep) running.keep = true
       return running.blob
     }
-    const urgency = { now }, waiting = new AbortController()
+    const urgency: { now: boolean; sent?: boolean } = { now }, waiting = new AbortController()
     const blob = (async () => {
       const have = await cached(item.key)
       if (have) return have
@@ -393,7 +393,7 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
   return {
     ensure: async item => once(item, await get(item, true)),
     saved: async item => { const have = await cached(item.key); return have && once(item, have) },
-    abandon() { for (const [key, x] of [...busy]) if (!x.keep) { busy.delete(key); x.waiting.abort() } },
+    abandon() { for (const [key, x] of [...busy]) if (!x.keep && !x.urgency.sent) { busy.delete(key); x.waiting.abort() } },
 
     async prefetch(items, ahead = 4) {
       const next = distinct(items.slice(0, ahead)).filter(i => i.voice)

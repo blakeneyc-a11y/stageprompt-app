@@ -49,3 +49,11 @@ describe('db', () => {
   })
   it('does not fail where storage cannot be kept', async () => { expect(typeof await keepStorage()).toBe('boolean') })
 })
+
+it('keeps clips that another copy of the script still uses when one is deleted', async () => {
+  await savePlay(play({ id: 'a' })); await savePlay(play({ id: 'b' }))
+  await putAudio('shared', sound('x'), { chars: 1, playId: 'a' }); await putAudio('only-a', sound('y'), { chars: 1, playId: 'a' })
+  await deletePlay('a', new Map([['shared', 'b']]))
+  expect([...await audioKeys()]).toEqual(['shared'])
+  expect([...await audioKeys('b')]).toEqual(['shared'])
+})

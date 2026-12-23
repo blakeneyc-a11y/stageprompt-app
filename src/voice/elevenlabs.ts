@@ -75,7 +75,7 @@ export type TtsRequest = {
   previousText?: string
   nextText?: string
   /** Mutable on purpose: setting `now` later moves a waiting request to the front of the queue. */
-  urgency?: { now: boolean }
+  urgency?: { now: boolean; /** Set here once the request has gone out: from then on it is being paid for. */ sent?: boolean }
   signal?: AbortSignal
   /** Gives the request up if it hasn't been sent yet. One already sent is finished, because it is paid for. */
   waiting?: AbortSignal
@@ -117,8 +117,10 @@ type Route = typeof DIRECT | typeof PROXY
 let relayed = 0
 const RETRY_DIRECT = 5 * 60_000
 let route: Route = DIRECT
+/** Whether the way in use has ever answered. Until it has, a failure may only mean it is blocked, and nothing was made. */
+let proven = false
 /** For tests. */
-export const resetRoute = () => { route = DIRECT; relayed = 0 }
+export const resetRoute = () => { route = DIRECT; relayed = 0; proven = false }
 
 const isAbort = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError'
 const aborted = () => new DOMException('Stopped', 'AbortError')
@@ -126,10 +128,11 @@ const aborted = () => new DOMException('Stopped', 'AbortError')
 /**
  * One door to the API. Some browsers or networks block the direct call (CORS, ad blockers); the site
  * then relays it through its own address. Whichever worked last is tried first, for a few minutes.
+ * Something that `costs` goes one way only once that way is known to work: a dropped answer may already have been charged for.
  */
-export async function elFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  if (route === PROXY && Date.now() - relayed > RETRY_DIRECT) route = DIRECT
-  const order: Route[] = route === DIRECT ? [DIRECT, PROXY] : [PROXY, DIRECT]
+export async function elFetch(path: string, init: RequestInit = {}, costs = false): Promise<Response> {
+  if (route === PROXY && Date.now() - relayed > RETRY_DIRECT) { route = DIRECT; proven = false }
+  const order: Route[] = costs && proven ? [route] : route === DIRECT ? [DIRECT, PROXY] : [PROXY, DIRECT]
   let raw = ''
   for (const base of order) {
     try {
@@ -141,6 +144,7 @@ export async function elFetch(path: string, init: RequestInit = {}): Promise<Res
       }
       if (base === PROXY && route !== PROXY) relayed = Date.now()
       route = base
+      proven = true
       return res
     } catch (e) {
       if (isAbort(e) || init.signal?.aborted) throw aborted()
@@ -300,7 +304,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
   let sendContext = true
 
   /** One call, read to the end, with a time limit so a hung connection can't freeze a scene. */
-  async function once<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  async function once<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal, costs = false): Promise<T> {
     if (signal?.aborted) throw aborted()
     const ctl = new AbortController()
     let timedOut = false
@@ -308,7 +312,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
     signal?.addEventListener('abort', stop, { once: true })
     const timer = setTimeout(() => { timedOut = true; ctl.abort() }, timeout)
     try {
-      const res = await elFetch(path, { ...init, headers: { ...auth, ...(init.headers as object) }, signal: ctl.signal })
+      const res = await elFetch(path, { ...init, headers: { ...auth, ...(init.headers as object) }, signal: ctl.signal }, costs)
       if (!res.ok) throw toVoiceError(res.status, await res.text().catch(() => ''), res.headers.get('retry-after'))
       return await read(res)
     } catch (e) {
@@ -321,14 +325,14 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
     }
   }
 
-  /** Retries what may pass by itself: busy, server trouble, and one dropped connection. Not a dropped one when it `costs`: the first may have been made and charged. */
-  async function call<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal, costs = false): Promise<T> {
+  /** Retries what may pass by itself: busy, server trouble, and one dropped connection. Not a dropped one when it `costs`: the first may have been made and charged. 'little' is worth one more try: marking a line costs next to nothing, and losing it is worse. */
+  async function call<T>(path: string, init: RequestInit, read: (r: Response) => Promise<T>, signal?: AbortSignal, costs: boolean | 'little' = false): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      try { return await once(path, init, read, signal) } catch (e) {
+      try { return await once(path, init, read, signal, !!costs) } catch (e) {
         if (!(e instanceof VoiceError)) throw e
         const server = (e.status ?? 0) >= 500
         const busy = e.kind === 'rate-limited' && !/daily/.test(e.raw)
-        const dropped = e.kind === 'network' && e.raw !== 'timeout' && attempt === 0 && !costs
+        const dropped = e.kind === 'network' && e.raw !== 'timeout' && attempt === 0 && costs !== true
         if (!(server || busy || dropped) || attempt >= 3) throw e
         await sleepFor(Math.min(e.retryAfterMs ?? backoff * 2 ** attempt * (0.8 + Math.random() * 0.4), 15_000), signal)
       }
@@ -400,6 +404,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
 
     tts(req) {
       return queue.run(req.urgency ?? { now: true }, async () => {
+        if (req.urgency) req.urgency.sent = true
         const speak = () => {
           const id = renamed.get(req.voiceId) ?? req.voiceId
           const body: Raw = { text: req.text, model_id: req.model, voice_settings: req.settings ?? DEFAULT_SPEECH }
@@ -443,7 +448,7 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
         for (const [k, vs] of Object.entries(extras)) if (!dropped.has(k)) for (const v of vs) form.append(k, v)
         form.append('file', audio, `line.${audioExt(audio.type)}`)
         try {
-          const r = await call('/v1/speech-to-text', { method: 'POST', body: form }, json, signal)
+          const r = await call('/v1/speech-to-text', { method: 'POST', body: form }, json, signal, 'little')
           return String(r.text ?? '').replace(/\s+/g, ' ').trim()
         } catch (e) {
           if (!(e instanceof VoiceError)) throw e

@@ -79,6 +79,8 @@ export function readRoute(hash: string): Route {
   if (a === 'play' && id) return { page: 'play', id, tab: b || 'sections' }
   return { page: 'home' }
 }
+/** Fetched the first time it's needed, which fails offline, or when a new version has gone out since the app was opened. */
+export const importer = () => import('../importer').catch(() => { throw new Error('Part of the app didn’t load. Check your connection, then close OffBook completely and open it again.') })
 export const go = (path: string, replace = false) => { if (replace) location.replace(`#/${path}`); else location.hash = `/${path}` }
 /** Back to wherever they came from, or home when this page was the first one opened. */
 let moved = false

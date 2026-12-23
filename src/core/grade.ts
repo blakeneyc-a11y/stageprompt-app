@@ -74,13 +74,16 @@ function expansions(t: Token): string[] {
   return []
 }
 
+/** Heard as another title, it is another person: nobody mistakes "Mr." for "Mrs." */
+const TITLE = /^(mr|mrs|ms|miss|mister|missus|missis|dr|doctor|sir|madam|lady|lord|father|mother|uncle|aunt|auntie|captain|professor)$/
+
 function nameTest(names: string[], words: Shown[]) {
-  const given = new Set(names.flatMap(n => toTokens(showWords(n))).filter(t => !t.closed && !t.num && !/^(mr|mrs|ms|dr|sir|miss|mister|lady|lord)$/.test(t.raw)).map(t => t.raw))
+  const given = new Set(names.flatMap(n => toTokens(showWords(n))).filter(t => !t.closed && !t.num && !TITLE.test(t.raw)).map(t => t.raw))
   const capital = new Set(words.flatMap((w, i) => {
     const prev = words[i - 1]?.t
     return prev && !/[.!?…:"”—–-]['"’”)]*$/.test(prev) && /^["“‘'(]*\p{Lu}[\p{Ll}'’]/u.test(w.t) ? [i] : []
   }))
-  return { given, test: (raw: string, at: number) => given.has(raw) || (capital.has(at) && !isClosed(raw) && !/^i'/.test(raw)) }
+  return { given, test: (raw: string, at: number) => given.has(raw) || (capital.has(at) && !TITLE.test(raw) && !isClosed(raw) && !/^i'/.test(raw)) }
 }
 
 export function grade(expected: string, heard: string, opts: GradeOptions = {}): Grade {
@@ -105,9 +108,10 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
   const compare = (e: Token, h: Token, we: number, wh: number): Mark => {
     const ok: Mark = { s: 'ok', cost: 0 }
     const close = (f: number): Mark => ({ s: 'close', cost: f * Math.max(we, .1) })
+    if (e.raw === 'mhm' && /^(uh+|hu+h|h?m+)$/.test(h.raw)) return close(.4)
     if (e.filler) { if (h.filler || /^(a|ah|oh|her|the)$/.test(h.raw)) return ok }
     else if (h.filler) return e.raw === 'a' ? ok : /^(ah|oh|eh|or|of|are|her)$/.test(e.raw) ? close(.2) : { s: 'wrong', cost: we + .05 }
-    if (e.stutter && !h.stutter && e.key !== h.key) return { s: 'wrong', cost: 1 }
+    if (e.stutter && !h.stutter && e.key !== h.key) return { s: 'wrong', cost: 3 }
     if (e.key === h.key || e.flat === h.flat) {
       return e.num && e.lead !== undefined && h.lead !== undefined && e.lead !== h.lead && !(e.closed || h.closed) ? close(small(.2, 0)) : ok
     }
@@ -147,7 +151,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
   // ---- several words against several: "good bye", "I am", "1962", "a mall" ----
   const eExp = E.map(expansions), hExp = H.map(expansions)
   const eLoose = E.map(t => Object.prototype.hasOwnProperty.call(LOOSE, t.raw))
-  type Span = { any: boolean; loose: boolean; forms: string[]; first: number; flat: string; num: string; raw: string; snd: string }
+  type Span = { any: boolean; loose: boolean; forms: string[]; first: number; strict: boolean; whole: string; flat: string; num: string; raw: string; snd: string }
   const spansOf = (T: Token[], X: string[][], isLoose: boolean[] | null): Span[][] => T.map((_, at) => [1, 2, 3, 4].map(len => {
     const ts = T.slice(at, at + len), xs = X.slice(at, at + len)
     const any = len < 4 && xs.some(x => x.length)
@@ -158,7 +162,8 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
       any, forms, raw, snd: sound(raw),
       loose: xs.every((x, k) => !x.length || !!isLoose?.[at + k]),
       first: forms.reduce((mask, f) => mask | 1 << (f.charCodeAt(0) & 31), 0),
-      flat: flatten(raw).replace(/(.)\1+/g, '$1'),
+      // Letters doubled across a join are one sound, except where the join is a word: "I imagine", "no one".
+      strict: ts.some(t => t.raw === 'i') || /^(none|noone)$/.test(raw), whole: flatten(raw), flat: flatten(raw).replace(/(.)\1+/g, '$1'),
       num: ts.every(t => t.num || /^oh?$/.test(t.raw)) ? ts.map(t => t.num ?? '0').join('') : '',
     }
   }))
@@ -169,7 +174,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     const x = eSpan[i][a - 1], y = hSpan[j][b - 1]
     if (a === 1 || b === 1) {
       if (x.num && x.num === y.num) return { s: 'ok', cost: .003 }
-      if (x.flat === y.flat && x.flat.length > 2 && !x.num && !y.num) return { s: 'ok', cost: .003 }
+      if ((x.strict || y.strict ? x.whole === y.whole : x.flat === y.flat) && x.flat.length > 2 && !x.num && !y.num) return { s: 'ok', cost: .003 }
     }
     if (a <= 3 && b <= 3 && (x.any || y.any) && x.first & y.first && x.forms.some(f => y.forms.includes(f))) {
       return sense || (x.loose && y.loose) ? { s: 'ok', cost: .003 * (a + b) } : { s: 'close', cost: Math.min(.25, .2 * wE.slice(i, i + a).reduce((p, q) => p + q, 0)) + .003 * (a + b) }
@@ -179,7 +184,9 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
       for (let k = i; k < i + a; k++) if (!E[k].name) names = false
       if (!names && a + b !== 3) return null
       for (let k = j; k < j + b; k++) { if (H[k].neg || H[k].num) neg = true; if (given.has(H[k].raw) && !E.slice(i, i + a).some(t => t.raw === H[k].raw)) spoken = true }
-      if (names && !neg && !spoken) {
+      // With one of the words right, the other has to stand on its own: "Mrs. Lawrence" is not "Mr. Lawrence".
+      const shared = (a > 1 || b > 1) && E.slice(i, i + a).some(t => H.slice(j, j + b).some(u => u.key === t.key))
+      if (names && !neg && !spoken && !shared) {
         const near = nameLike(x.raw, y.raw)
         if (near >= .9) return { s: 'ok', cost: .02 * b }
         if (near >= .64) return { s: 'close', cost: .1 * a + .04 * b }

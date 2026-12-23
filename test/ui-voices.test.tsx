@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addPlay, clips, fakeEleven, fill, heard, maybe, nameOf, open, page, pause, phone, press, say, see, send, until, wipe } from './ui-helpers'
 import { getPlay, listPlays, putAudio, savePlay } from '../src/store/db'
@@ -157,6 +158,12 @@ describe('settings', () => {
     await see('1.2×')
     await vi.waitFor(async () => expect(await pace('mara')).toBe(1.2))
     expect(await pace('tobin')).toBeUndefined()
+    // Three taps faster than the first can be saved.
+    const plus = maybe(/^Faster: Mara/i)!
+    await act(async () => { plus.click(); plus.click(); plus.click() })
+    await vi.waitFor(async () => expect(await pace('mara')).toBe(1.5))
+    await act(async () => { const minus = maybe(/^Slower: Mara/i)!; for (let i = 0; i < 3; i++) minus.click() })
+    await see('1.2×')
     await press(/^Slower: Mara/i); await press(/^Slower: Mara/i)
     await vi.waitFor(async () => expect(await pace('mara')).toBeUndefined())
     await press('Slower: Stage directions')

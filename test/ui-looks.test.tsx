@@ -74,12 +74,12 @@ describe('the editor', () => {
     expect(checked()).toEqual(['Male', 'Moustache', 'Gold', 'Sky'])
     expect(document.querySelectorAll('[role=radiogroup]')).toHaveLength(4)
   })
-  it('adds each choice to the ones already made', () => {
+  it('passes on just what was picked', () => {
     const onChange = show(who({}, { look: { hair: 'beard' } }))
     act(() => option('Fangs').click())
-    expect(onChange).toHaveBeenLastCalledWith({ look: { hair: 'beard', teeth: 'fangs' }, colour: 2 })
+    expect(onChange).toHaveBeenLastCalledWith({ look: { teeth: 'fangs' } })
     act(() => option('Male').click())
-    expect(onChange).toHaveBeenLastCalledWith({ look: { hair: 'beard', mouth: 'male' }, colour: 2 })
+    expect(onChange).toHaveBeenLastCalledWith({ look: { mouth: 'male' } })
   })
   it('changes the colour alone, and marks the ones others have', () => {
     const onChange = show(who(), [0, 2, 13])
@@ -91,7 +91,7 @@ describe('the editor', () => {
     const onChange = show(who())
     option('None').focus()
     act(() => { option('None').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })) })
-    expect(onChange).toHaveBeenLastCalledWith({ look: { hair: 'beard' }, colour: 2 })
+    expect(onChange).toHaveBeenLastCalledWith({ look: { hair: 'beard' } })
   })
   it('goes back to how it was, keeping the colour', () => {
     const back = () => document.querySelector<HTMLElement>('.looks-back')
@@ -99,7 +99,7 @@ describe('the editor', () => {
     expect(back()).toBeNull()
     const onChange = show(who({}, { look: { mouth: 'child' }, colour: 7 }))
     act(() => back()!.click())
-    expect(onChange).toHaveBeenLastCalledWith({ colour: 7 })
+    expect(onChange).toHaveBeenLastCalledWith({ reset: true })
   })
   it('talks for two seconds after a change', () => {
     vi.useFakeTimers()

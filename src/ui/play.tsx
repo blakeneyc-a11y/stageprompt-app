@@ -152,7 +152,8 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
   const [find, setFind] = useState('')
   const flags = play.scenes.reduce((n, s) => n + s.items.filter(i => i.flag && !i.cut).length, 0)
   // Once the last one is dealt with there is nothing left to filter by.
-  const only = want === 'flags' && !flags ? 'all' : want
+  // The same goes for "My lines" after switching to directing.
+  const only = (want === 'flags' && !flags) || (want === 'mine' && !play.me?.length) ? 'all' : want
   const words = find.trim().toLowerCase()
   const text = (i: Item) => (isLine(i) ? i.segs.map(s => s.t).join(' ') : i.text)
   const show = (i: Item) => (only === 'all' || (only === 'flags' ? !!i.flag && !i.cut : isMine(i, play.me))) && (!words || text(i).toLowerCase().replace(/’/g, "'").includes(words.replace(/’/g, "'")))
@@ -210,7 +211,9 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
     const t = text.trim(), base = { id: i.id, page: i.page, cut: i.cut }
     if (!who) return { ...base, kind: 'dir', text: t }
     const next: LineItem = { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t), ...(isLine(i) && i.take && { take: i.take }) }
-    return actingFits(next, acting) ? { ...next, acting: acting.trim() } : next
+    // The box starts as the plain words. Saved like that, a line that has never had notes would count as having them.
+    const noted = (isLine(item) && !!item.acting) || acting.trim() !== spoken(next)
+    return noted && actingFits(next, acting) ? { ...next, acting: acting.trim() } : next
   }
   const save = () => {
     if (after) return text.trim() ? change(items => items.flatMap(i => (i.id === after ? [i, edited(item)] : [i]))) : onClose()
@@ -241,7 +244,7 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
           <summary>How the voice plays it</summary>
           <label className="field"><span>Put acting notes in [square brackets], anywhere in the line.</span><textarea rows={Math.min(10, 2 + Math.ceil(countWords(acting) / 9))} value={acting} onChange={e => setActing(e.target.value)} /></label>
           {!actingFits({ id: '', kind: 'line', who: [who], segs: toSegs(text) }, acting) && <p className="small near">The words here don’t match the line, so the voice will play it without notes.</p>}
-          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear(edited(item) as LineItem)}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={() => void retake()}>Another take</Btn>}</div>
+          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear({ ...edited(item), ...(tries > 0 && { take: (isLine(item) ? item.take ?? 0 : 0) + tries }) } as LineItem)}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={() => void retake()}>Another take</Btn>}</div>
           {said && <Note kind="warn">{said}</Note>}
         </details>
       )}

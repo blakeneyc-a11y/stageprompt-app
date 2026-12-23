@@ -160,6 +160,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let hearing = 0
   /** They spoke, but a word or two on its own can be too little to recognise. */
   let unclear = false
+  /** The line that was last sent back because nothing in it could be made out. */
+  let missed = ''
   let answer: ((how: 'again' | 'next') => void) | undefined
   let typedLine: ((t: string) => void) | undefined
   let tapped: (() => void) | undefined
@@ -196,6 +198,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const r = run
     work(r).catch(e => {
       if (e instanceof Stale || r !== run) return
+      // If this happened during a pause, nothing is waiting behind it any more: playing on means starting the line again.
+      openGate()
       set({ phase: 'trouble', trouble: e instanceof Error && e.message ? e.message : 'Something went wrong. Try that line again.' })
     })
   }
@@ -259,7 +263,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
 
   const record = (line: LineItem, g: Grade, prompted: boolean) => {
     const result: Result = { line, grade: g, prompted }
-    carry = { id: '', text: '' }
+    // Marks for the line before can land after this one was prompted, and what they had of it still counts.
+    if (carry.id === line.id) carry = { id: '', text: '' }
     cfg.onAttempt?.(line, { at: now(), mode, score: g.score, said: g.said, help, prompted }, g)
     set({ last: result, notice: undefined, results: [...view.results.filter(x => x.line.id !== line.id || drill), result] })
     return result
@@ -298,8 +303,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const lead = prompted ? undefined : leadingLine()
     if (lead) {
       set({ item: lead, before: undefined, at, reveal: 0, partial: '', target: undefined, cue: true, phase: 'playing' })
+      const said = perform(lead, r, true)
       readyAhead(at)
-      await perform(lead, r, true)
+      await said
       ledIn = true
     }
     for (; at < items.length; at++) {
@@ -314,8 +320,10 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       if (!mine(item)) {
         set({ phase: 'playing' })
+        // The one being waited for is asked for first.
+        const said = perform(item, r)
         readyAhead(at + 1)
-        await perform(item, r)
+        await said
         continue
       }
       if (mode === 'listen') {
@@ -384,7 +392,22 @@ export function createSession(cfg: Config, deps: Deps): Session {
           // They have pressed something since. What they said still counts.
           if (r !== run) return ok('stale')
           if (out === 'line') comeBack()
-          else if (out === 'nothing') ok('nothing')
+          else if (out === 'nothing') {
+            // The scene has gone on already. A word or two is easily lost, but a whole line means it was a cough, or the microphone missed it.
+            if (gone && view.phase !== 'finished') {
+              if (countWords(text) <= 2 || missed === item.id) set({ notice: UNMARKED })
+              else {
+                missed = item.id
+                void steady(r).then(() => launch(async r2 => {
+                  at = here
+                  set({ item, before: lineBefore(items, here), at: here, partial: '', target: turn.length > 1 ? text : undefined, reveal: shown, cue: false, notice: AGAIN })
+                  await scene(r2, wasPrompted)
+                }), () => {})
+                return ok('stale')
+              }
+            }
+            ok('nothing')
+          }
           else if ('kept' in out) comeBack(out.kept)
           else ok('on')
         }, e => {
@@ -621,6 +644,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   }
 }
 
+const AGAIN = 'I heard something, but no words. Take that line again.'
+const UNMARKED = 'I couldn’t make out that line, so it isn’t marked.'
 const UNCLEAR = 'I heard you, but couldn’t make out the word, so that one isn’t marked.'
 /** Recognisers can write a short line down twice. Said once or twice, it is the right word. */
 export function saidOnce(said: string, text: string): string {

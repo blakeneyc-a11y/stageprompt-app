@@ -178,3 +178,19 @@ export const isMine = (i: Item, me: string[] | undefined): i is LineItem => i.ki
 /** The parts to treat as the person's own: none when they are directing. */
 export const partsOf = (p: Play): string[] | undefined => (p.view === 'director' ? undefined : p.me)
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+
+/** A line with nobody to say it ("ALL", in a scene where no one else speaks) goes to everyone who speaks in its scene, or else in the play. Changes the scenes given. */
+export function homeless(scenes: { items: Item[] }[], characters: { id: string }[]) {
+  const speakers = (items: Item[]) => [...new Set(items.flatMap(i => (i.kind === 'line' ? i.who : [])))]
+  if (!scenes.some(s => s.items.some(i => i.kind === 'line' && !i.who.length))) return
+  const all = speakers(scenes.flatMap(s => s.items)), anyone = all.length ? all : characters.slice(0, 1).map(c => c.id)
+  for (const s of scenes) {
+    const here = speakers(s.items)
+    s.items = s.items.map((i): Item => {
+      if (i.kind !== 'line' || i.who.length) return i
+      const who = here.length ? here : anyone
+      // No cast at all: there is nobody to give it to, so it stays on the page as print.
+      return who.length ? { ...i, who } : { id: i.id, kind: 'dir', text: i.segs.map(x => x.t).join(' '), ...(i.page !== undefined && { page: i.page }), ...(i.flag && { flag: i.flag }) }
+    })
+  }
+}

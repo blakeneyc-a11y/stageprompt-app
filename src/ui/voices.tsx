@@ -12,7 +12,7 @@ import { CreditsLeft } from './credits'
 import { byLines } from './cast'
 import { gel, PLAIN } from './gels'
 import { lipsFor, Mouth, type Lips } from './mouth'
-import { lineAudio, plural, voiceKit, useKeys, useSettings, useWakeLock } from './hooks'
+import { importer, lineAudio, plural, voiceKit, useKeys, useSettings, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, Note, Segmented, Sheet } from './kit'
 import { Ready } from './scene'
 import { player } from './theatre'
@@ -124,7 +124,7 @@ function sampleItem(play: Play, id?: string): Item {
 
 export function Cast({ play, update, casting }: { play: Play; update: Update; casting: ReturnType<typeof useCasting> }) {
   const keys = useKeys()
-  const [open, setOpen] = useState<string>(), [look, setLook] = useState<string>(), [about, setAbout] = useState<string>()
+  const [open, setOpen] = useState<string>(), [look, setLook] = useState<string>(), [about, setAbout] = useState<string>(), [lost, setLost] = useState(false)
   const { hear, said, state } = useHear(play)
   const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
   const order = useMemo(() => byLines(play).map(r => r.c.id), [play]), rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
@@ -140,6 +140,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {casting.busy && <Note>{casting.busy}</Note>}
       {casting.problem && <Note kind="warn">{casting.problem}</Note>}
       {said && <Note kind="warn">{said}</Note>}
+      {lost && <Note kind="warn">That speed couldn’t be saved. This device may be out of room.</Note>}
       {!keys.elevenlabs && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
       <CreditsLeft />
       <Direction play={play} update={update} />
@@ -153,7 +154,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
               {r.about && <p>{r.about}</p>}
               <p className="muted small">{briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
-              <Pace name={r.name} pace={r.pace} onChange={pace => void update(p => setPace(p, r.id, pace))} />
+              <Pace name={r.name} pace={r.pace} onStep={by => { update(p => stepPace(p, r.id, by)).then(() => setLost(false), () => setLost(true)) }} />
               <div className="row">
                 <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(sampleItem(play, r.id || undefined), r.id)}>{state?.id === r.id && state.at === 'fetching' ? 'Fetching…' : 'Hear a line'}</Btn>
                 <Btn aria-label={`${keys.elevenlabs ? 'Change voice' : 'Edit description'} for ${r.name}`} onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
@@ -173,19 +174,22 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
   )
 }
 
-const setPace = (p: Play, id: string, pace: number): Play => {
-  const to = <T extends { pace?: number }>({ pace: _, ...x }: T) => (pace === 1 ? x : { ...x, pace }) as T
+/** Works from what is saved, not from what is on screen, so quick taps all count. */
+const stepPace = (p: Play, id: string, by: number): Play => {
+  const to = <T extends { pace?: number }>({ pace: was = 1, ...x }: T) => {
+    const pace = Math.round(Math.min(PACES.max, Math.max(PACES.min, was + by)) * 10) / 10
+    return (pace === 1 ? x : { ...x, pace }) as T
+  }
   return id ? { ...p, characters: p.characters.map(c => (c.id === id ? to(c) : c)) } : { ...p, narrator: to(p.narrator) }
 }
 /** Two buttons, because a slider in a long list gets moved by a thumb that was only scrolling. */
-function Pace({ name, pace = 1, onChange }: { name: string; pace?: number; onChange: (pace: number) => void }) {
-  const by = (d: number) => onChange(Math.round(Math.min(PACES.max, Math.max(PACES.min, pace + d)) * 10) / 10)
+function Pace({ name, pace = 1, onStep }: { name: string; pace?: number; onStep: (by: number) => void }) {
   return (
     <div className="pace" role="group" aria-label={`Speed for ${name}`}>
       <span>Speed</span>
-      <button type="button" aria-label={`Slower: ${name}`} disabled={pace <= PACES.min} onClick={() => by(-PACES.step)}>−</button>
+      <button type="button" aria-label={`Slower: ${name}`} disabled={pace <= PACES.min} onClick={() => onStep(-PACES.step)}>−</button>
       <output aria-live="polite">{pace.toFixed(1)}×</output>
-      <button type="button" aria-label={`Faster: ${name}`} disabled={pace >= PACES.max} onClick={() => by(PACES.step)}>+</button>
+      <button type="button" aria-label={`Faster: ${name}`} disabled={pace >= PACES.max} onClick={() => onStep(PACES.step)}>+</button>
     </div>
   )
 }
@@ -207,7 +211,7 @@ function Direction({ play, update }: { play: Play; update: Update }) {
     // Every part is saved as it lands, because it has been paid for.
     let saved: Promise<unknown> = Promise.resolve()
     try {
-      const { directPlay } = await import('../importer')
+      const { directPlay } = await importer()
       await directPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: notes => { saved = update(p => withNotes(p, notes)) } })
     } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
     await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))

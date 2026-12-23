@@ -6,7 +6,7 @@ import { estimateStudy, withoutStudy, withStudy } from '../importer/study'
 import { byLines, myParts, Tile } from './cast'
 import { ActorNotes } from './director'
 import { gel, GELS } from './gels'
-import { playPath, useKeys, useWakeLock } from './hooks'
+import { importer, playPath, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Note, Sheet } from './kit'
 import { LookEditor } from './looks'
 import { lipsFor, Mouth } from './mouth'
@@ -86,7 +86,7 @@ export function LookSheet({ play, id, update, onClose }: { play: Play; id: strin
     <Sheet title={c.name} onClose={onClose}>
       {problem && <Note kind="warn">That couldn’t be saved. This device may be out of room.</Note>}
       <LookEditor character={c} taken={play.characters.filter(x => x.id !== id).map(x => x.colour % GELS.length)}
-        onChange={({ look, colour }) => { update(p => ({ ...p, characters: p.characters.map(x => (x.id === id ? { ...x, look, colour } : x)) })).then(() => setProblem(false), () => setProblem(true)) }} />
+        onChange={ch => { update(p => ({ ...p, characters: p.characters.map(x => (x.id !== id ? x : ch.reset ? { ...x, look: undefined } : { ...x, ...(ch.look && { look: { ...x.look, ...ch.look } }), ...(ch.colour !== undefined && { colour: ch.colour }) })) })).then(() => setProblem(false), () => setProblem(true)) }} />
       <div className="row"><Btn kind="main" onClick={onClose}>Done</Btn></div>
     </Sheet>
   )
@@ -108,7 +108,7 @@ export function Study({ play, update }: { play: Play; update: Update }) {
     // Every part is saved as it lands, because it has been paid for.
     let saved: Promise<unknown> = Promise.resolve()
     try {
-      const { studyPlay } = await import('../importer')
+      const { studyPlay } = await importer()
       await studyPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: part => { saved = update(p => withStudy(p, part)) } })
     } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
     await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))

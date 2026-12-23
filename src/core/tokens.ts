@@ -72,6 +72,17 @@ const th = (n: number) => {
 
 type Piece = { raw: string; at: number[]; num?: string; lead?: string; digits?: boolean; sym?: boolean; stutter?: boolean }
 
+/** "Uh huh", "uh-huh" and "mm, hmm" are one word however they are spelt. */
+function joinUhHuh(ps: Piece[]): Piece[] {
+  const out: Piece[] = []
+  for (const p of ps) {
+    const last = out.at(-1)
+    if (last && /^h(uh+|m+)$/.test(p.raw) && /^(u+h+|m{2,}|mh)$/.test(last.raw)) out[out.length - 1] = { raw: 'mhm', at: [...new Set([...last.at, ...p.at])] }
+    else out.push(p)
+  }
+  return out
+}
+
 /** Reads "nineteen hundred and sixty-two" as one number. Leaves lists such as "one, two, three" alone. */
 function joinNumbers(ps: Piece[]): Piece[] {
   const out: Piece[] = []
@@ -134,7 +145,7 @@ function pieces(t: string, at: number): Piece[] {
     if (!raw) return
     const next = found[i + 1]
     const stutter = stutters && next !== undefined && raw.length <= 2 && next.startsWith(raw)
-    raw = raw.replace(/(\p{L})\1{2,}/gu, '$1')
+    raw = raw.replace(/(\p{L})\1{2,}/gu, '$1').replace(/^([oea])hh$/, '$1h')
     raw = BARE.get(raw) ?? (raw === 'etc' ? 'etcetera' : raw)
     if (/^\d+(st|nd|rd|th|s)?$/.test(raw)) out.push(one(raw, { num: raw, digits: true, stutter }))
     else out.push(one(raw, { stutter }))
@@ -152,7 +163,7 @@ export const flatten = (raw: string) => {
 const same = (raw: string) => SAME.get(raw) ?? SAME.get(raw.replace(/'/g, ''))
 
 export function toTokens(words: Shown[], names?: (raw: string, shown: number) => boolean): Token[] {
-  const loose = words.flatMap((w, i) => pieces(w.t, i))
+  const loose = joinUhHuh(words.flatMap((w, i) => pieces(w.t, i)))
   // "$5 million" is said "five million dollars".
   loose.forEach((p, i) => { if (p.sym && i + 1 < loose.length && has(SCALE, loose[i + 1].raw)) { loose[i] = loose[i + 1]; loose[i + 1] = p } })
   const ps = joinNumbers(loose)
@@ -166,7 +177,7 @@ export function toTokens(words: Shown[], names?: (raw: string, shown: number) =>
     const key = num ? SAME.get(num) ?? num : same(only) ?? same(flat) ?? flat
     const closed = !num && isClosed(only) || num === '1'
     // "I—I don't know": recognisers tidy a printed stumble away, so its first half is optional.
-    const stumble = closed && !isNegative(only) && next?.raw === only && p.at[0] !== next.at[0] && !!words[p.at[0]].glue
+    const stumble = (only.includes("'") || (closed && !isNegative(only))) && next?.raw === only && p.at[0] !== next.at[0] && !!words[p.at[0]].glue
     return {
       ...p, stutter: p.stutter || stumble, num, key, flat, snd: num && p.digits ? '' : sound(only), closed, neg: isNegative(only),
       filler: FILLERS.has(only), name: !num && !p.stutter && !!names?.(only, p.at[0]),

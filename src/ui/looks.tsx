@@ -17,8 +17,8 @@ const tint = (colour: number) => ({ '--gel': gel(colour) }) as CSSProperties
 
 export function LookEditor({ character: c, onChange, taken = [] }: {
   character: Character
-  /** `look` is absent once everything follows from the script again. */
-  onChange: (next: { look?: Partial<Look>; colour: number }) => void
+  /** Only what was picked, so two quick taps can't undo each other. `reset`: back to what follows from the script. */
+  onChange: (change: { look?: Partial<Look>; colour?: number; reset?: true }) => void
   /** Colours the others in the play have. */
   taken?: number[]
 }) {
@@ -46,7 +46,7 @@ export function LookEditor({ character: c, onChange, taken = [] }: {
             {options.map(([v, word]) => {
               const look = { ...c.look, [k]: v }
               return (
-                <button type="button" role="radio" key={v} className="looks-tile" aria-checked={now[k] === v} tabIndex={now[k] === v ? 0 : -1} onClick={() => onChange({ look, colour: c.colour })}>
+                <button type="button" role="radio" key={v} className="looks-tile" aria-checked={now[k] === v} tabIndex={now[k] === v ? 0 : -1} onClick={() => onChange({ look: { [k]: v } })}>
                   <span className="tile" style={tint(c.colour)}><Mouth lips={lipsFor({ ...c, look })} colour={c.colour} open={open} /></span>{word}
                 </button>
               )
@@ -61,12 +61,12 @@ export function LookEditor({ character: c, onChange, taken = [] }: {
             const used = n !== mine && taken.some(t => t % GELS.length === n), name = COLOURS[n] + (used ? ', used by someone else' : '')
             return (
               <button type="button" role="radio" key={n} className={`looks-colour ${used ? 'used' : ''}`} style={tint(n)} aria-label={name} title={name} aria-checked={n === mine} tabIndex={n === mine ? 0 : -1}
-                onClick={() => onChange({ ...(c.look && { look: c.look }), colour: n })}><i /></button>
+                onClick={() => onChange({ colour: n })}><i /></button>
             )
           })}
         </div>
       </div>
-      {!!c.look && Object.keys(c.look).length > 0 && <button type="button" className="looks-back" onClick={() => onChange({ colour: c.colour })}>Back to how it was</button>}
+      {!!c.look && Object.keys(c.look).length > 0 && <button type="button" className="looks-back" onClick={() => onChange({ reset: true })}>Back to how it was</button>}
     </div>
   )
 }

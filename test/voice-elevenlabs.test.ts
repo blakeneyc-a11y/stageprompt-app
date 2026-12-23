@@ -195,3 +195,26 @@ describe('voices', () => {
     expect(calls[0].url).toContain('include_custom_rates=false')
   })
 })
+
+describe('a dropped answer that may already have been charged for', () => {
+  it('is not asked for again by the other way in once this one is known to work', async () => {
+    const c = make()
+    await c.tts(line)
+    answer = () => { throw new TypeError('dropped') }
+    expect(await kindOf(c.tts(line))).toBe('network')
+    expect(calls.map(x => x.url.startsWith('https'))).toEqual([true, true])
+  })
+  it('tries the relay when nothing has ever got through, since then the direct way may be blocked', async () => {
+    answer = x => { if (x.url.startsWith('https')) throw new TypeError('blocked'); return mp3() }
+    await make().tts(line)
+    expect(calls).toHaveLength(2)
+  })
+  it('gives a line being marked one more try, not four', async () => {
+    const c = make()
+    answer = () => ok({ text: 'hello' })
+    await c.transcribe(new Blob(['x']))
+    answer = () => { throw new TypeError('dropped') }
+    expect(await kindOf(c.transcribe(new Blob(['x'])))).toBe('network')
+    expect(calls).toHaveLength(3)
+  })
+})

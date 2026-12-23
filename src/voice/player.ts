@@ -105,8 +105,10 @@ export function createPlayer(opts: { onInterrupted?: () => void } = {}): Player 
       pauseDevice()
     },
     resume() {
-      if (finish) el?.play()?.catch(() => {})
+      const mine = finish
       held = false
+      // After a phone call it may refuse. Then it is still paused, and the scene should say so.
+      if (mine) el?.play()?.catch(e => { if (finish === mine && !held && e?.name !== 'AbortError') { held = true; opts.onInterrupted?.() } })
       resumeDevice()
     },
     get playing() { return (!!finish || !!device) && !held },

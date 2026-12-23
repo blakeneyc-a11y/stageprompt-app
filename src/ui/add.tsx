@@ -4,7 +4,7 @@ import type { Play } from '../core/types'
 import { importFile, isPlayFile } from '../store/backup'
 import { keepStorage, listPlays, savePlay } from '../store/db'
 import { myParts, named, Who } from './cast'
-import { go, playPath, plural, useKeys, useWakeLock } from './hooks'
+import { go, importer, playPath, plural, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note } from './kit'
 import { Mouth } from './mouth'
 import type { SavedRead, ScriptInput } from '../importer'
@@ -16,8 +16,6 @@ type Step =
   | { at: 'who'; play: Play; warnings: string[]; /** Who the file was set up for. */ was?: string }
   | { at: 'opened'; play: Play }
 
-// The reader is fetched the first time it's needed, which fails offline or just after the app has been updated.
-const importer = () => import('../importer').catch(() => { throw new Error('The script reader didn’t load. Check your connection, reload the page and try again.') })
 /** A chosen script, kept while they go to Settings for a key. */
 let parked: Extract<Step, { at: 'how' }> | undefined
 /** Half-read scripts, so a dropped connection doesn't mean paying twice. */

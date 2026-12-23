@@ -35,12 +35,22 @@ export function secondGo(x: Float32Array, rate: number): number | undefined {
   const bursts = spans.filter(s => s.to - s.from >= 6)
   if (bursts.length < 2) return
   const look = fingerprints(x, rate, hop, frames)
+  const loud = (s: Span) => { let m = -100; for (let f = s.from; f < s.to; f++) m = Math.max(m, db[f]); return m }
+  const like = (a: Span, b: Span) => {
+    const la = a.to - a.from, lb = b.to - b.from
+    return la >= 12 && lb >= 12 && la / lb <= 2 && lb / la <= 2 && distance(look.slice(a.from, a.to), look.slice(b.from, b.to)) < ALIKE
+  }
   // A sigh or a laugh may come first, so the pair can start at any burst, and a long word may be several bursts.
   for (let at = 0; at < bursts.length - 1; at++) for (let n = 1; at + 2 * n <= bursts.length; n++) {
     const a = { from: bursts[at].from, to: bursts[at + n - 1].to }, b = { from: bursts[at + n].from, to: bursts[at + 2 * n - 1].to }
-    const la = a.to - a.from, lb = b.to - b.from
-    if (la < 12 || lb < 12 || la / lb > 2 || lb / la > 2) continue
-    if (distance(look.slice(a.from, a.to), look.slice(b.from, b.to)) < ALIKE) return Math.min(b.from - 2, a.to + 12) * HOP
+    if (!like(a, b)) continue
+    // Piece by piece as well, or "ha ha" passes for "ha, why".
+    if (n > 1 && bursts.slice(at, at + n).some((s, k) => { const t = bursts[at + n + k]; return distance(look.slice(s.from, s.to), look.slice(t.from, t.to)) > ALIKE })) continue
+    // Two "ha"s are alike too. If something else is said after them at full voice, that is the word, and these were the laugh.
+    let next = at + 2 * n
+    while (next + n <= bursts.length && like(a, { from: bursts[next].from, to: bursts[next + n - 1].to })) next += n
+    if (bursts.slice(next).some(s => loud(s) > Math.max(loud(a), loud(b)) - 14)) continue
+    return Math.min(b.from - 2, a.to + 12) * HOP
   }
 }
 
@@ -117,7 +127,7 @@ export function wav(x: Float32Array, rate: number): Blob {
 }
 
 /** The clip with one go at the line. Any trouble, and it is played as it came. */
-export async function oneGo(clip: Blob, plain: string): Promise<Blob> {
+export async function oneGo(clip: Blob, plain: string, onFail?: () => void): Promise<Blob> {
   if (!mayDouble(plain)) return clip
   try {
     const Ctx = globalThis.OfflineAudioContext ?? (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
@@ -125,5 +135,5 @@ export async function oneGo(clip: Blob, plain: string): Promise<Blob> {
     const buf = await new Ctx(1, 1, 44100).decodeAudioData(await clip.arrayBuffer()), x = buf.getChannelData(0)
     const end = buf.duration < 8 ? secondGo(x, buf.sampleRate) : undefined
     return end === undefined ? clip : wav(x.slice(0, Math.round(end * buf.sampleRate)), buf.sampleRate)
-  } catch { return clip }
+  } catch { onFail?.(); return clip }
 }

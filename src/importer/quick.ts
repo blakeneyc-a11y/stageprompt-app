@@ -586,7 +586,8 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     if (misplaced || lyric || (lone && !nextToText && !together && !partOf(h.label, count))) main.delete(i)
   }
 
-  const names = foldNames(tally(main), front, lines)
+  const order = [...main].sort((a, b) => a[0] - b[0]).map(([, h]) => nameKey(h.label))
+  const names = foldNames(tally(main), front, lines, order)
   // A few speeches set the other way still count when the name is one we know well.
   const heard = (h: Head) => { const all = splitLabel(h.label); return all.length > 0 && all.every(p => names.exact(p) !== undefined) }
   for (const [i, h] of other)
@@ -605,9 +606,10 @@ const partOf = (label: string, count: Map<string, number>) => {
   return [...count].some(([o, n]) => o !== k && (n > 1 || k.includes(' ') || o.includes(' ')) && (sameButForTitle(o, k) || (k.length > 3 && editDistance(o, k, 1) <= 1)))
 }
 
+const ALL_BUT = /^(?:ALL|EVERYONE|EVERYBODY)(?: OF THEM)? (?:BUT|EXCEPT|SAVE)\b/
 /** Brings headings that mean one person together: MISS FINCH / FINCH, HAM. / HAMLET, and OCR slips. */
-function foldNames(count: Map<string, number>, front: Front, lines: TextLine[]): Cast {
-  const keys = [...count.keys()].filter(k => k && !isGroupName(k)).sort((a, b) => count.get(b)! - count.get(a)!)
+function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], order: string[] = []): Cast {
+  const keys = [...count.keys()].filter(k => k && !isGroupName(k) && !ALL_BUT.test(k)).sort((a, b) => count.get(b)! - count.get(a)!)
   const parent = new Map<string, string>()
   const root = (k: string): string => (parent.has(k) ? root(parent.get(k)!) : k)
   const printed = new Map<string, string>()
@@ -620,10 +622,21 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[]):
     for (const w of l.text.match(/\b(?:LADY|LORD|KING|QUEEN|PRINCE|PRINCESS|SIR|DUKE|MISTRESS|MASTER) \p{Lu}{3,}\b/gu) ?? []) fullForms.add(nameKey(w))
   }
 
+  // Two names that take turns are two people, however alike: MRS. HARDY and TOM HARDY.
+  const turns = new Map<string, number>()
+  order.forEach((k, i) => { const p = order[i - 1]; if (p && p !== k) { const t = [p, k].sort().join('|'); turns.set(t, (turns.get(t) ?? 0) + 1) } })
+  const apart = (a: string, b: string) => (listedFull.has(a) && listedFull.has(b)) || (turns.get([a, b].sort().join('|')) ?? 0) > 1
+  const kin = (a: string, b: string) => sameButForTitle(a, b) && !apart(a, b)
+  /** One family shares a surname, so a short form only belongs to somebody when all it could mean are the same person. */
+  const oneFamily = (a: string, b: string) => {
+    const all = [...new Set([a, b, ...keys.filter(o => sameButForTitle(o, a) || sameButForTitle(o, b))])]
+    return all.every((x, i) => all.slice(i + 1).every(y => kin(x, y)))
+  }
+
   for (const k of keys) {
     const others = keys.filter(o => o !== k && root(o) !== root(k))
     const alike = others.filter(o => sameButForTitle(o, k))
-    if (new Set(alike.map(root)).size === 1) { parent.set(root(k), root(alike[0])); continue }
+    if (new Set(alike.map(root)).size === 1 && oneFamily(k, alike[0])) { parent.set(root(k), root(alike[0])); continue }
     if (alike.length) continue
     const slip = others.find(o => count.get(o)! >= 8 * count.get(k)! && k.length >= 4 && editDistance(o, k, 2) <= (k.length > 6 ? 2 : 1) && !/\d/.test(o + k))
     if (slip) { parent.set(root(k), root(slip)); continue }
@@ -643,8 +656,11 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[]):
   for (const k of keys) groups.set(root(k), [...(groups.get(root(k)) ?? []), k])
 
   const listed = new Cast(front.entries.map(e => ({ name: e.name, aliases: [] })))
+  const taken = new Set(keys.map(k => listed.exact(k)).filter(i => i !== undefined))
   const people = [...groups.values()].map(ks => {
-    const entry = ks.map(k => listed.find(k)).find(h => h && !h.guess)
+    // A listed name that heads its own speeches is not also somebody else's.
+    const own = ks.map(k => listed.exact(k)).find(i => i !== undefined)
+    const entry = own !== undefined ? { index: own } : ks.map(k => listed.find(k)).find(h => h && !h.guess && !taken.has(h.index))
     const titled = titledForm(ks[0], lines)
     if (titled && !entry && !(printed.has(ks[0]) && abbreviates(ks[0], printed.get(ks[0])!))) return { name: displayName(titled), aliases: ks.map(displayName) }
     const common = ks.filter(k => count.get(k)! * 8 >= Math.max(...ks.map(x => count.get(x)!)) || listed.exact(k) !== undefined)
@@ -861,7 +877,9 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
 
   for (let i = span.from; i < span.to; i++) {
     const l = lines[i], head = heads.get(i)
-    const h = head ? undefined : headingOf(l.text)
+    // Straight under a name, "The end." or "Scene two." is what that person says.
+    const reply = !head && !!speaking && !heard && !para && !l.gap && !l.centred && !l.bold && l.text !== l.text.toUpperCase()
+    const h = head || reply ? undefined : headingOf(l.text)
     // "SCENE" on its own, over the setting: the heading above has already said so.
     if (!head && isSettingHeading(l.text) && /^\W*(?:SCENE|SETTING)\W*$/.test(l.text) && (l.gap || l.centred || l.bold || !wrapped)) { flush(); speaking = undefined; continue }
     if (h && (!para || l.gap || l.centred || l.text === l.text.toUpperCase() || !wrapped)) {
@@ -886,7 +904,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
       }
       continue
     }
-    if (isEnding(l.text) || (isBreak(l.text) && (l.gap || l.centred || isBracketed(l.text)))) {
+    if (!reply && (isEnding(l.text) || (isBreak(l.text) && (l.gap || l.centred || isBracketed(l.text))))) {
       flush()
       items.push({ kind: 'dir', text: unwrap(l.text.trim()), page: l.page })
       speaking = undefined

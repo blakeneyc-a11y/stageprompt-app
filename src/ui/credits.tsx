@@ -37,7 +37,14 @@ whenSpent(() => {
 export function useCredits(): Credits | 'hidden' | undefined {
   const { elevenlabs } = useKeys()
   const v = useSyncExternalStore(f => { watchers.add(f); return () => { watchers.delete(f) } }, get)
-  useEffect(() => { if (elevenlabs && (get().key !== tail() || Date.now() - get().at > FRESH)) void ask() }, [elevenlabs])
+  useEffect(() => {
+    if (!elevenlabs) return
+    // 'hidden' is always asked again: they may have just been to change the key.
+    const look = () => { if (!document.hidden && (get().key !== tail() || get().credits === 'hidden' || Date.now() - get().at > FRESH)) void ask() }
+    look()
+    document.addEventListener('visibilitychange', look)
+    return () => document.removeEventListener('visibilitychange', look)
+  }, [elevenlabs])
   return elevenlabs && v.key === elevenlabs.slice(-6) ? v.credits : undefined
 }
 

@@ -7,6 +7,8 @@ import { byLines, myParts, named, Poster } from './cast'
 import { gel } from './gels'
 import { CreditsLeft } from './credits'
 import { ago, go, playPath, plural, useKeys } from './hooks'
+import { getSettings } from '../store/settings'
+import { keysFor } from '../voice/lineaudio'
 import { Bar, Btn, Icon, IconBtn, Mark, Note, Sheet } from './kit'
 import { Mouth } from './mouth'
 import { forget } from './resume'
@@ -132,6 +134,10 @@ function PlayMenu({ play, onClose, onShare }: { play: Play; onClose: () => void;
     try { const f = await exportPlay(play.id, { withAudio }); if (await saveFile(f.name, f.blob) === 'tap') setReady(f) } catch (e) { setProblem((e as Error).message) }
     setBusy(false)
   }
+  const remove = async () => {
+    const others = (await listPlays()).filter(p => p.id !== play.id)
+    await deletePlay(play.id, new Map(others.flatMap(p => [...keysFor(p, getSettings())].map((k): [string, string] => [k, p.id]))))
+  }
   const lines = play.scenes.reduce((n, s) => n + s.items.filter(isLine).length, 0)
   return (
     <Sheet title={play.title} onClose={onClose}>
@@ -150,7 +156,7 @@ function PlayMenu({ play, onClose, onShare }: { play: Play; onClose: () => void;
       {problem && <Note kind="warn">{problem}</Note>}
       <h3>Remove it</h3>
       {sure
-        ? <><p>This deletes the script, your progress and its voices from this device. It can’t be undone.</p><div className="row"><Btn kind="danger" onClick={() => { deletePlay(play.id).then(() => { forget(play.id); onClose() }, () => setProblem('That couldn’t be deleted. Close the app’s other tabs and try again.')) }}>Delete for good</Btn><Btn onClick={() => setSure(false)}>Keep it</Btn></div></>
+        ? <><p>This deletes the script, your progress and its voices from this device. It can’t be undone.</p><div className="row"><Btn kind="danger" onClick={() => { void remove().then(() => { forget(play.id); onClose() }, () => setProblem('That couldn’t be deleted. Close the app’s other tabs and try again.')) }}>Delete for good</Btn><Btn onClick={() => setSure(false)}>Keep it</Btn></div></>
         : <Btn onClick={() => setSure(true)}>Delete from this device…</Btn>}
     </Sheet>
   )

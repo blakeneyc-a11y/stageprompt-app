@@ -5,6 +5,7 @@ import type { Help, LineItem, LineProgress, Mode, Play, Scene } from '../core/ty
 import { isLine, isMine } from '../core/types'
 import { audioKeys } from '../store/db'
 import { getSettings, setSettings } from '../store/settings'
+import { pickEngine } from '../voice/listen'
 import { estimate, planScene, type BuyProgress } from '../voice/lineaudio'
 import { MyView } from './bio'
 import { myParts, named, Tile } from './cast'
@@ -177,7 +178,7 @@ export function Ready({ play, items, includeMe, onChange }: { play: Play; items:
     <div className="readybox">
       {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
         : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn onClick={() => void make()}>Record them now</Btn></>
-        : <p><Icon name="check" size={18} /> Every voice is saved on this device. Runs of this section cost nothing more.</p>}
+        : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && pickEngine(settings, true) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}</p>}
       {said && <Note kind="warn">{said}</Note>}
     </div>
   )

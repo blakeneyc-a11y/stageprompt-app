@@ -28,7 +28,7 @@ function rig(items: Scene['items'], replies: string[], cfg: Partial<Config> = {}
         log.push(`<${said}>`)
         setTimeout(() => {
           if (said && opts.background !== false) { cancel = undefined; o.onSpoken?.(1000) }
-          setTimeout(() => ok({ said, ms: 1000, spoke: opts.spoke }), opts.lag ?? 1)
+          setTimeout(() => ok({ said: said === '~' ? '' : said, ms: 1000, spoke: opts.spoke }), opts.lag ?? 1)
         }, 1)
       }),
       finish() {}, cancel: () => cancel?.(),
@@ -222,5 +222,51 @@ describe('cues, parts and places', () => {
     const r = rig([line], [], { mode: 'build', lines: [{ scene, line }], step: 2 })
     r.s.start(); await r.until(() => r.s.view().phase === 'yours')
     expect(r.s.view().step?.at).toBe(2)
+  })
+})
+
+describe('bugs found in the December check', () => {
+  const eight = 'I left the boat tied up by the wall.'
+  it('comes back to a whole line when all it heard was a noise', async () => {
+    const r = rig([L('ada', 'Well?'), L('ned', eight), L('ada', 'Good.')], ['~', eight])
+    const start = r.log.length
+    // "~" is a cough: sound, but no words.
+    r.s.start(); await done(r)
+    expect(r.log.slice(start).filter(x => x.startsWith('<'))).toEqual(['<~>', `<${eight}>`])
+    expect(r.attempts).toEqual([{ id: expect.any(String), score: 100, prompted: false }])
+  })
+  it('goes on, and says so, when it still can’t make the line out', async () => {
+    const r = rig([L('ned', eight), L('ada', 'Good.'), L('ada', 'Bye.')], ['~', '~']), notices: (string | undefined)[] = []
+    r.s.subscribe(() => notices.push(r.s.view().notice))
+    r.s.start(); await done(r)
+    expect(r.attempts).toEqual([])
+    expect(notices.some(n => /Take that line again/.test(n ?? ''))).toBe(true)
+    expect(notices.some(n => /isn’t marked/.test(n ?? ''))).toBe(true)
+  })
+  it('plays on after a clip fails during a pause', async () => {
+    const { scene, play } = make([L('ada', 'One two three.'), L('ada', 'Four.')])
+    let fail: ((e: Error) => void) | undefined, plays = 0
+    const s = createSession({ play, scene, mode: 'run', help: 'full', settings: DEFAULT_SETTINGS }, {
+      sleep: async () => {}, player: { play: async () => 'ended', speak: () => (plays++ ? Promise.resolve('ended' as const) : new Promise((_, no) => { fail = no })), stop() {}, pause() {}, resume() {} },
+    })
+    s.start()
+    const wait = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await new Promise(r => setTimeout(r, 2)); expect(f()).toBe(true) }
+    await wait(() => !!fail)
+    s.pause(); fail!(new Error('lost'))
+    await wait(() => s.view().phase === 'trouble')
+    s.resume()
+    await wait(() => s.view().phase === 'finished')
+  })
+  it('asks for the line being waited for before the ones after it', async () => {
+    const { scene, play } = make([L('ada', 'First.'), L('ada', 'Second.'), L('ada', 'Third.')])
+    for (const c of play.characters) c.voice = { provider: 'elevenlabs', voiceId: c.id, name: c.id }
+    const asked: string[] = []
+    const s = createSession({ play, scene, mode: 'run', help: 'full', settings: DEFAULT_SETTINGS }, {
+      sleep: async () => {}, player: { play: async () => 'ended', speak: async () => 'ended', stop() {}, pause() {}, resume() {} },
+      audio: { ensure: async p => { asked.push(p.plain); return new Blob(['x']) }, prefetch: async ps => { asked.push(...ps.map(p => p.plain)) } },
+    })
+    s.start()
+    await new Promise(r => setTimeout(r, 30))
+    expect(asked[0]).toBe('First.')
   })
 })

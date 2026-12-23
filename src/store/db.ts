@@ -57,13 +57,15 @@ export const getPlay = (id: string) => use(async db => { const p = await db.get(
 /** Stored exactly as given: the caller sets updatedAt. */
 export const savePlay = (play: Play) => use(async db => { await db.put('plays', play) })
 
-export const deletePlay = (id: string) => use(async db => {
+/** `needed`: clips that other plays here also use, and which of them to file those under. Two readings of one script share theirs. */
+export const deletePlay = (id: string, needed = new Map<string, string>()) => use(async db => {
   const tx = db.transaction(['plays', 'progress', 'audio', 'audioMeta'], 'readwrite')
   const [lines, sounds] = await Promise.all([tx.objectStore('progress').index('play').getAllKeys(id), tx.objectStore('audioMeta').index('play').getAllKeys(id)])
   await Promise.all([
     tx.objectStore('plays').delete(id),
     ...lines.map(k => tx.objectStore('progress').delete(k)),
-    ...sounds.flatMap(k => [tx.objectStore('audio').delete(k), tx.objectStore('audioMeta').delete(k)]),
+    ...sounds.filter(k => !needed.has(k)).flatMap(k => [tx.objectStore('audio').delete(k), tx.objectStore('audioMeta').delete(k)]),
+    ...sounds.filter(k => needed.has(k)).map(async k => { const m = await tx.objectStore('audioMeta').get(k); if (m) await tx.objectStore('audioMeta').put({ ...m, playId: needed.get(k)! }, k) }),
     tx.done,
   ])
 })

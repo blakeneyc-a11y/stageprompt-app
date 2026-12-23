@@ -1,6 +1,6 @@
 /** Checks a play file from outside. Nothing gets through that is not listed here. */
 import type { Attempt, Bio, CastVoice, Character, DirectorNote, Item, LineProgress, Play, Scene, Seg, Settings, VoiceBrief } from '../core/types'
-import { PACES } from '../core/types'
+import { homeless, PACES } from '../core/types'
 
 /** What the clips in a file were made with. Clips are only found again under the same settings. */
 export type MadeWith = Pick<Settings, 'voiceModel' | 'acting' | 'readDirections'>
@@ -115,7 +115,6 @@ function item(v: unknown, where: string, cast: Set<string>): Item {
   const rest = { ...maybe(o, 'page', x => num(x, 0, 100_000, `the page number of ${where}`)), ...maybe(o, 'flag', x => text(x, 2000, `the note on ${where}`)), ...(o.cut === true && { cut: true }) }
   if (oneOf(o.kind, ['line', 'dir'], `the kind of ${where}`) === 'dir') return { id: id(o.id, `the id of ${where}`), kind: 'dir', text: text(o.text, 20_000, where), ...rest }
   const who = list(o.who, LIMIT.characters, `speakers in ${where}`).map(w => id(w, `a speaker of ${where}`))
-  if (!who.length) damaged(`${where} has no speaker`)
   if (who.some(w => !cast.has(w))) damaged(`${where} is spoken by someone who is not in the cast`)
   return {
     id: id(o.id, `the id of ${where}`), kind: 'line', who: [...new Set(who)],
@@ -151,6 +150,7 @@ export function cleanPlay(v: unknown): Play {
       items: items.map((it, k) => item(it, `line ${k + 1} of ${where}`, cast)),
     }
   })
+  homeless(scenes, characters)
   unique(scenes.map(s => s.id), 'scenes')
   unique(scenes.flatMap(s => s.items.map(i => i.id)), 'lines')
   const directed = notes(p.notes, cast, new Set(scenes.flatMap(s => [s.id, ...s.items.map(i => i.id)])))

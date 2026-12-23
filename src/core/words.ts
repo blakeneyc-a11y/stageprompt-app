@@ -58,7 +58,7 @@ goodbye goodby, hello hallo hullo, catherine katherine kathryn, jon john, steven
 
 /** Different small words a recogniser mixes up in running speech. Shown, but hardly marked down. */
 const NEAR = `a/an and/an and/in and/n of/off our/are this/these who/whom them/him's women/woman men/man round/around toward/towards anyway/anyways
-  while/whilst among/amongst uh/oh uh/ah ah/oh oh/ooh ha/huh have/of ma'am/mom ma'am/mum`.trim().split(/\s+/).flatMap(p => { const [a, b] = p.split('/'); return [`${a} ${b}`, `${b} ${a}`] })
+  while/whilst among/amongst uh/oh uh/ah ah/oh oh/ooh ha/huh have/of ma'am/mom ma'am/mum miss/ms`.trim().split(/\s+/).flatMap(p => { const [a, b] = p.split('/'); return [`${a} ${b}`, `${b} ${a}`] })
 export const NEAR_PAIRS = new Set(NEAR)
 
 /** Interchangeable in life, but not what is written. */

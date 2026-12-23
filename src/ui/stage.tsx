@@ -37,7 +37,8 @@ function Stage({ b }: { b: Booking }) {
     },
   }, { player, audio: lineAudio(), listener: b.listener }), [b])
   const v = useSyncExternalStore(session.subscribe, session.view)
-  const back = () => go(b.home ?? playPath(b.play.id), true)
+  // The page it was started from is the one before this, so going back leaves no second copy of it behind.
+  const back = () => { if (b.home === undefined) go(playPath(b.play.id), true); else history.back() }
 
   useEffect(() => {
     let live = true
@@ -155,7 +156,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const len = text.length
   const size = len < 40 ? 'xl' : len < 110 ? 'l' : len < 260 ? 'm' : 's'
   return (
-    <div className={`stage ${yours ? 'mine' : ''} ${v.phase}`} style={{ '--gel': colour, ...box } as CSSProperties}>
+    <div className={`stage ${yours ? 'mine' : ''} ${v.phase} ${'bottom' in box ? 'kb' : ''}`} style={{ '--gel': colour, ...box } as CSSProperties}>
       <header>
         <IconBtn icon="close" label="Leave the scene" onClick={onLeave} />
         <div className="where"><b>{b.title}</b><span>{counts.filter(Boolean).join(', ')}</span></div>

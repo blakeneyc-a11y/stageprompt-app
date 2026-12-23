@@ -49,3 +49,14 @@ describe('a word said twice', () => {
     expect(Math.abs(v.getInt16(242, true))).toBeLessThan(200)
   })
 })
+
+describe('a laugh before the word', () => {
+  const ha = word(.2, 180, ...AH)
+  it('is not taken for the word said twice', () => {
+    expect(secondGo(join(ha, hush(.12), ha, hush(.12), ha, hush(.3), word(.45, 120, ...WHY)), RATE)).toBeUndefined()
+  })
+  it('three goes at the word still leave one, and a breath at the end changes nothing', () => {
+    const why = word(.4, 120, ...WHY), breath = sigh.map(v => v * .1)
+    for (const x of [join(why, hush(.3), why, hush(.3), why), join(why, hush(.3), why, hush(.3), breath)]) expect(secondGo(x, RATE)).toBeLessThan(.75)
+  })
+})

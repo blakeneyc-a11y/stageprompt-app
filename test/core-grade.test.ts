@@ -237,3 +237,14 @@ describe('anything at all', () => {
     expect(performance.now() - t).toBeLessThan(4000)
   })
 })
+
+describe('bugs found in the December check', () => {
+  const score = (a: string, b: string, names: string[] = []) => grade(a, b, { names }).score
+  it.each([['Uh huh?', 'uh-huh'], ['Uh, huh.', 'mm-hmm'], ['Uh-huh.', 'uh huh'], ['Oh.', 'Ohh.'], ['Well, that’s—that’s—', "well that's"], ['I didn’t—didn’t mean it.', "I didn't mean it"], ['I—I don’t know.', "I don't know"], ['I imagine it’s fine.', "I imagine it's fine"], ['I...see.', 'isee']])('%s heard as %s is right', (a, b) => expect(score(a, b)).toBe(100))
+  it('someone else’s title is not the same name', () => {
+    for (const t of ['Mrs.', 'Miss', 'Dr.']) expect(score('Where is Mr. Pemberton tonight?', `Where is ${t} Pemberton tonight?`, ['Mr. Pemberton'])).toBeLessThan(90)
+    expect(score('Where is Mr. Pemberton tonight?', 'where is mister Pembertin tonight', ['Mr. Pemberton'])).toBeGreaterThan(90)
+  })
+  it('someone else’s first name is not a near miss', () => expect(grade('Nora Fenwick is dead.', 'Edith Fenwick is dead', { names: ['Nora Fenwick', 'Edith Fenwick'] }).words[0].s).toBe('wrong'))
+  it.each([['I—I don’t know.', "No, I don't know"], ['I imagine it’s fine.', "Imagine it's fine"], ['No one came.', 'None came']])('%s heard as %s is noticed', (a, b) => expect(score(a, b)).toBeLessThan(100))
+})

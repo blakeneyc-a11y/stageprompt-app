@@ -9,6 +9,7 @@ import { gel, PLAIN } from './gels'
 import { go, playPath, plural, useSettings } from './hooks'
 import { arrows, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
 import { Ready, useStart } from './scene'
+import { useBeingCast } from './voices'
 import type { Request } from './theatre'
 import { ItemText } from './words'
 import './director.css'
@@ -90,7 +91,7 @@ export function WhosHere({ play }: { play: Play; update?: Update }) {
   const staged = useMemo(() => asStaged(play), [play])
   const { all, away, here, flip, reset } = useAway(staged)
   const tonight = useMemo(() => rehearsable(staged, here), [staged, here])
-  const { start, wait, sheet } = useStart(play.id)
+  const { start, wait, sheet } = useStart(play.id), finding = useBeingCast(play.id)
   const group = (title: string, rows: Runnable[]) => rows.length > 0 && (
     <>
       <h2 className="act">{title}</h2>
@@ -99,7 +100,7 @@ export function WhosHere({ play }: { play: Play; update?: Update }) {
           <li key={r.scene.id}>
             <h3><a href={sceneLink(play, r.scene)}>{r.scene.title}</a></h3>
             <p>{clock(runningTime(r.scene.items)).replace(/^u/, 'U')}{r.present.length > 0 && `, with ${named(r.present.map(p => partIn(play, p, r.scene)))}`}.{r.missing.length > 0 && <b> {missingWords(play, r)}</b>}</p>
-            {r.present.length > 0 && <Btn icon="play" disabled={wait} aria-label={`Run it: ${r.scene.title}`} onClick={() => void start(liveRun(staged, r.scene, here), true)}>Run it</Btn>}
+            {r.present.length > 0 && <Btn icon="play" disabled={wait || finding} aria-label={`Run it: ${r.scene.title}`} onClick={() => void start(liveRun(staged, r.scene, here), true)}>Run it</Btn>}
           </li>
         ))}
       </ul>
@@ -297,7 +298,7 @@ export function Notes({ play, update }: { play: Play; update: Update }) {
 export function DirectorScene({ play, scene: given, update }: { play: Play; scene: Scene; update: Update }) {
   const settings = useSettings()
   const { change, bar } = useChange(update)
-  const { start, wait, sheet } = useStart(play.id)
+  const { start, wait, sheet } = useStart(play.id), finding = useBeingCast(play.id)
   const [tapped, setTapped] = useState<Item>()
   const [edit, setEdit] = useState<{ item?: Item; note?: DirectorNote }>()
   const staged = useMemo(() => asStaged(play), [play])
@@ -337,9 +338,9 @@ export function DirectorScene({ play, scene: given, update }: { play: Play; scen
             <Faces play={staged} list={inIt} scene={scene} isHere={p => !missing.includes(p)} onFlip={flip} label="Who’s in it" /></div>
         )}
         <div className="dr-block dr-go">
-          {inIt.length > 0 && <Btn kind="main" icon="talk" disabled={wait || missing.length === inIt.length} onClick={() => void start(liveRun(staged, stagedScene, here), true)}>Run it with who’s here</Btn>}
+          {inIt.length > 0 && <Btn kind="main" icon="talk" disabled={wait || finding || missing.length === inIt.length} onClick={() => void start(liveRun(staged, stagedScene, here), true)}>Run it with who’s here</Btn>}
           {row && missing.length > 0 && <p className="small">{missingWords(play, row)}</p>}
-          <Btn icon="ear" disabled={wait || !stagedScene.items.length} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: getSettings(), title: scene.title })}>Hear it read</Btn>
+          <Btn icon="ear" disabled={wait || finding || !stagedScene.items.length} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: getSettings(), title: scene.title })}>Hear it read</Btn>
           <Toggle label="Read the stage directions" hint="In a voice of their own" on={settings.readDirections} onChange={readDirections => setSettings({ readDirections })} />
           <Ready play={staged} items={stagedScene.items} includeMe />
         </div>

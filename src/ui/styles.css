@@ -61,7 +61,7 @@ em.dir { color: var(--soft); font-style: italic; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
 .seg { display: flex; background: var(--panel); border-radius: 24px; padding: 4px; }
-.seg button { flex: 1; min-height: 42px; padding: 6px 10px; border-radius: 21px; font-weight: 700; font-size: 15px; text-align: center; line-height: 1.15; color: var(--soft); }
+.seg button { flex: 1; min-height: 44px; padding: 6px 10px; border-radius: 21px; font-weight: 700; font-size: 15px; text-align: center; line-height: 1.15; color: var(--soft); }
 .seg button[aria-checked=true] { background: var(--ink); color: var(--bg); }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; cursor: pointer; }
 .toggle b { display: block; font-weight: 700; } .toggle small { color: var(--soft); font-size: 14px; }
@@ -121,7 +121,7 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--hot); }
 .banner .face { position: absolute; right: -9vw; top: clamp(46px, 14vw, 90px); width: min(50vw, 420px); } .banner .face .mouth { width: 100%; }
 .part { min-height: 44px; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; font-size: 17px; }
 .sofar { display: grid; gap: 6px; justify-items: start; width: 100%; } .banner .learned { width: min(100%, 420px); }
-.solid summary { display: flex; align-items: center; min-height: 40px; width: max-content; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; } .solid summary::-webkit-details-marker { display: none; } .solid p { font-size: 15px; max-width: 44ch; padding-bottom: 6px; }
+.solid summary { display: flex; align-items: center; min-height: 44px; width: max-content; cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; } .solid summary::-webkit-details-marker { display: none; } .solid p { font-size: 15px; max-width: 44ch; padding-bottom: 6px; }
 /* On the other tabs, and on anything wide, the title and the mouth share one band so the page itself starts higher up. */
 .banner.slim { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding-bottom: 14px; } .banner.slim .top { grid-area: 1 / 1 / 2 / -1; } .banner.slim .sofar { display: none; }
 .banner.slim h1 { grid-area: 2 / 1; max-width: none; margin: 0; font-size: clamp(25px, 6.8vw, 36px); line-height: 1; } .banner.slim .part { grid-area: 3 / 1; } .banner.slim .face { grid-area: 2 / 2 / span 2; position: static; align-self: center; width: clamp(76px, 22vw, 110px); }
@@ -235,7 +235,6 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--hot); }
 .acting { background: var(--panel); border-radius: 20px; padding: 2px 16px; } .acting .btn { background: var(--bg); }
 @media (max-width: 640px) {
   .sheet { margin: auto 0 0; border-radius: 28px 28px 0 0; }
-  .stage footer .seg button { min-height: 38px; }
   .marks li { grid-template-columns: 62px minmax(0, 1fr); }
 }
 @media (max-width: 360px) { .tabs a { padding: 0 9px; font-size: 14px; } }
@@ -259,3 +258,5 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--hot); }
 .credits { display: grid; gap: 8px; font-size: 15px; } .credits .bar { max-width: 420px; } .credits.low b, .credits.low .bar { color: var(--hot); } .home > .credits, section > .credits { padding: 14px 18px; border-radius: 20px; background: var(--panel); } section > .credits { margin-bottom: 12px; } .note .credits { margin-top: 8px; }
 .pace { display: flex; align-items: center; gap: 4px; font-size: 15px; } .pace span { margin-right: 8px; color: var(--soft); } .pace output { min-width: 3.4em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pace button { display: grid; place-items: center; padding: 0; width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--bg); color: var(--ink); font: 700 22px/1 var(--ui); cursor: pointer; } .pace button:disabled { opacity: .4; cursor: default; }
+/* With the keyboard up there is only room for the words. */
+.stage.kb main > .mouth, .stage.kb .before { display: none; }

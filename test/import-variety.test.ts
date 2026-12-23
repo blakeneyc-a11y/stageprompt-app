@@ -378,3 +378,22 @@ describe('parts played by one actor', () => {
     expect(performance.now() - from).toBeLessThan(3000)
   })
 })
+
+describe('people who share a name', () => {
+  const family = `ACT ONE\n\nMRS. HARDY: Who left the gate open?\n\nTOM HARDY: It wasn't me.\n\nANN HARDY: It was Tom.\n\nMRS. HARDY: Tom?\n\nTOM HARDY: It was the wind.\n\nANN HARDY: The wind has hands now.\n\nMRS. HARDY: Shut it, the pair of you.`
+  test('a family stays a family', async () => expect(who((await read(family)).play).sort()).toEqual(['Ann Hardy', 'Mrs. Hardy', 'Tom Hardy']))
+  test('and so do two who only ever answer each other', async () => {
+    const two = Array.from({ length: 4 }, (_, i) => `MR. HARDY: Question number ${i}?\n\nTOM HARDY: Answer number ${i}.`).join('\n\n')
+    expect(who((await read(`ACT ONE\n\n${two}`)).play).sort()).toEqual(['Mr. Hardy', 'Tom Hardy'])
+  })
+  test('"ALL BUT ANN" is not another name for Ann', async () => {
+    const { play } = await read(`${family}\n\nALL BUT ANN: Goodnight!\n\nANN HARDY: Goodnight yourselves.`)
+    expect(who(play)).toContain('Ann Hardy')
+    expect(lines(play).at(-2)!.who).not.toContain('ann-hardy')
+  })
+  test('what is said straight under a name is speech, even "The end."', async () => {
+    const body = Array.from({ length: 6 }, (_, i) => `MARA\nAnd what comes after part ${i}?\n\nTOBIN\nPart ${i + 1}, I should think.`).join('\n\n')
+    const { play } = await read(`SCENE ONE\n\n${body}\n\nMARA\nAnd then?\n\nTOBIN\nThe end.`)
+    expect(outline(play).at(-1)).toBe('tobin: The end.')
+  })
+})

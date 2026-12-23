@@ -1,7 +1,7 @@
 /** Moving a play between devices: one file out, one file in. */
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { recordAttempt } from '../core/practice'
-import type { Attempt, CastVoice, Character, LineProgress, Play } from '../core/types'
+import { isLine, spoken, type Attempt, type CastVoice, type Character, type DirectorNote, type Item, type LineProgress, type Play } from '../core/types'
 import { audioKeys, getStoredAudio, getPlay, getProgress, putAudio, savePlay, saveProgress } from './db'
 import { getKeys, getSettings, setSettings } from './settings'
 import { cleanFile, PlayFileError, type PlayFile } from './validate'
@@ -123,25 +123,40 @@ const handPicked = (mine?: CastVoice, theirs?: CastVoice) => {
 }
 
 const known = <K extends string, T>(k: K, v: T | undefined) => (v === undefined ? {} : { [k]: v }) as { [P in K]?: T }
+/** Notes on both sides are kept, the newer wording where both have one. */
+const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = []) => {
+  const have = new Set(first.map(n => n.id)), all = [...first, ...rest.filter(n => !have.has(n.id))]
+  return all.length ? all : undefined
+}
+/** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
+const notesFromDirector = (mine: Play, theirs: Play) =>
+  mine.view === 'director' ? joinNotes(mine.notes, theirs.notes) : joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done))
+/** Acting notes written on one device and not yet on the other were paid for once. */
+const keepActing = (other?: Play) => {
+  const by = new Map(other?.scenes.flatMap(s => s.items).filter(isLine).filter(l => l.acting).map(l => [l.id, l]))
+  return (i: Item): Item => { const o = isLine(i) && !i.acting ? by.get(i.id) : undefined; return o && isLine(i) && spoken(o) === spoken(i) ? { ...i, acting: o.acting, ...(o.take && !i.take && { take: o.take }) } : i }
+}
 const keepPace = (mine?: { pace?: number }, theirs?: { pace?: number }) => known('pace', mine?.pace ?? theirs?.pace)
-const keepLook = (mine?: Character, theirs?: Character) => ({ ...known('look', mine?.look ?? theirs?.look), ...keepPace(mine, theirs) })
+const keepLook = (mine?: Character, theirs?: Character) => known('look', mine?.look ?? theirs?.look)
 
 /** The more recently edited script wins; a voice chosen by hand on either side is kept.
  * Otherwise this device's voices stay, since their audio is already here. */
 export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play {
-  const base = theirs.updatedAt >= mine.updatedAt ? theirs : mine
+  const base = theirs.updatedAt >= mine.updatedAt ? theirs : mine, other = base === mine ? theirs : mine
+  // Between someone's own devices the newer speed stands. The director's choice doesn't replace theirs.
+  const speed = <T extends { pace?: number }>(b: T, m?: T) => ({ pace: undefined, ...(fromDirector ? keepPace(m, b) : known('pace', b.pace)) })
   const byId = (p: Play) => new Map(p.characters.map(c => [c.id, c]))
   const a = byId(mine), b = byId(theirs)
   const me = [mine.me, theirs.me].map(ids => ids?.filter(id => base.characters.some(c => c.id === id))).find(ids => ids?.length)
   return {
     ...base,
-    characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice), ...keepLook(a.get(c.id), b.get(c.id)), ...known('bio', c.bio ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
+    characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice), ...keepLook(a.get(c.id), b.get(c.id)), ...speed(c, a.get(c.id)), ...known('bio', c.bio ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
     // Written up on one device and not yet on the other: it was paid for once.
-    scenes: base.scenes.map(s => ({ ...s, ...known('views', s.views ?? (base === mine ? theirs : mine).scenes.find(x => x.id === s.id)?.views) })),
-    narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice), ...keepPace(mine.narrator, theirs.narrator) },
+    scenes: base.scenes.map(s => ({ ...s, items: s.items.map(keepActing(other)), ...known('views', s.views ?? other.scenes.find(x => x.id === s.id)?.views) })),
+    narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice), ...speed(base.narrator, mine.narrator) },
     ...(me && { me }),
     view: mine.view,
-    notes: fromDirector ? theirs.notes : base.notes,
+    notes: fromDirector ? notesFromDirector(mine, theirs) : joinNotes(base.notes, other.notes),
     createdAt: Math.min(mine.createdAt, theirs.createdAt),
   }
 }
@@ -162,7 +177,7 @@ export function mergeProgress(mine: LineProgress | undefined, theirs: LineProgre
 /** The cast's copy, on a phone that can't make voices: script and voices must match its clips, so they come from the file. The part and progress stay. */
 const takeCastCopy = (mine: Play, theirs: Play): Play => {
   const me = mine.me?.filter(id => theirs.characters.some(c => c.id === id))
-  return { ...theirs, narrator: { ...theirs.narrator, ...keepPace(mine.narrator, theirs.narrator) }, characters: theirs.characters.map(c => ({ ...c, ...keepLook(mine.characters.find(x => x.id === c.id), c) })), ...(me?.length && { me }), view: mine.view }
+  return { ...theirs, narrator: { ...theirs.narrator, ...keepPace(mine.narrator, theirs.narrator) }, characters: theirs.characters.map(c => ({ ...c, ...keepLook(mine.characters.find(x => x.id === c.id), c), ...keepPace(mine.characters.find(x => x.id === c.id), c) })), notes: notesFromDirector(mine, theirs), ...(me?.length && { me }), view: mine.view }
 }
 
 export type ImportOptions = {

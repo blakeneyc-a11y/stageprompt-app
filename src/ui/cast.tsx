@@ -8,11 +8,11 @@ import { lipsFor, Mouth } from './mouth'
 
 export const named = (names: string[]) => new Intl.ListFormat('en').format(names)
 
-/** How many lines each character has, most first. */
+/** How many lines each character has, most first. Cut ones aren't counted, but someone whose lines are all cut is still in the list. */
 export function byLines(play: Play): { c: Character; n: number }[] {
   const n = new Map<string, number>()
-  for (const s of play.scenes) for (const i of s.items) if (isLine(i) && spoken(i)) for (const w of i.who) n.set(w, (n.get(w) ?? 0) + 1)
-  return play.characters.map(c => ({ c, n: n.get(c.id) ?? 0 })).filter(r => r.n).sort((a, b) => b.n - a.n)
+  for (const s of play.scenes) for (const i of s.items) if (isLine(i) && spoken(i)) for (const w of i.who) n.set(w, (n.get(w) ?? 0) + (i.cut ? 0 : 1))
+  return play.characters.filter(c => n.has(c.id)).map(c => ({ c, n: n.get(c.id)! })).sort((a, b) => b.n - a.n)
 }
 /** Everyone being played, the biggest part first. */
 export const myParts = (play: Play) => byLines(play).filter(r => partsOf(play)?.includes(r.c.id)).map(r => r.c)
@@ -38,7 +38,7 @@ export function Who({ play, warnings, onPick, onDirect }: { play: Play; warnings
     for (const r of rows) if (r.c.track) m.set(r.c.track, [...(m.get(r.c.track) ?? []), r])
     return [...m].filter(([, r]) => r.length > 1).sort((a, b) => a[0].localeCompare(b[0]))
   }, [rows])
-  const lines = play.scenes.flatMap(s => s.items).filter(i => isLine(i) && spoken(i) && i.who.some(w => picked.includes(w))).length
+  const lines = play.scenes.flatMap(s => s.items).filter(i => isLine(i) && !i.cut && spoken(i) && i.who.some(w => picked.includes(w))).length
   return (
     <>
       {tracks.length > 0 && !several && (

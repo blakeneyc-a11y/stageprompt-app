@@ -1,4 +1,4 @@
-import type { Character, Item, LineItem, Play, Scene, Seg, VoiceBrief } from '../core/types'
+import { homeless, type Character, type Item, type LineItem, type Play, type Scene, type Seg, type VoiceBrief } from '../core/types'
 import { Cast, displayName, isGroupName, nameKey, resolveLabel } from './names'
 
 /** What either reader produces: the script in order, before names become ids. */
@@ -205,6 +205,7 @@ export function assemble(a: Assembly): { play: Play; warnings: string[] } {
     }
   })
   for (const s of scenes) for (const i of s.items) if (i.kind === 'line') i.who = i.who.map(w => ids.get(Number(w))!)
+  homeless(scenes, characters)
 
   const at = a.now ?? Date.now()
   const taken = scenes.filter(s => s.items.length)
