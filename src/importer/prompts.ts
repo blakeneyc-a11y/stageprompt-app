@@ -7,7 +7,7 @@ import type { TextLine } from './files'
 export const MODEL = 'claude-opus-5-6'
 export const BETAS: Anthropic.Beta.AnthropicBeta[] = ['server-side-fallback-2026-07-01']
 /** Bump when a prompt or schema changes, so half-finished readings made with the old one aren't mixed in. */
-export const PROMPT_VERSION = 3
+export const PROMPT_VERSION = 4
 
 export type Request = Anthropic.Beta.MessageCreateParamsNonStreaming
 type Json = Record<string, unknown>
@@ -206,7 +206,7 @@ Missing names. Take care whenever words follow a direction with no name above th
 
 Leave out page numbers, running heads, “(CONTINUED)” and “(MORE)”, handwritten notes, footnote markers, licensing footnotes and anything printed that isn’t the play, such as a title page or cast list. A footnote about how something is performed (“this line may be pre-recorded”) is a direction item, placed after the thing it is about. For a speech marked “(CONT’D)”, keep the words and drop the mark. If a scan has cut words off, transcribe what is there and say so in unsure.
 
-If ${`page ${i.from}`} opens in the middle of a speech, set continues to true and make the rest of that speech your first item, with its speaker’s name. If the last page ends in mid-speech, stop there.`,
+If ${`page ${i.from}`} opens in the middle of a speech, set continues to true and make the rest of that speech your first item, with its speaker’s name and ${`page ${i.from}`} as its page. If the last page ends in mid-speech, stop there.`,
   }])
 }
 

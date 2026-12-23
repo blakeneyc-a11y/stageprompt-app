@@ -20,6 +20,15 @@ describe('joining parts', () => {
     ])
     expect(outline(make(items).play)).toEqual(['ada: I went down to the harbour and it was gone.', 'ben: Gone?'])
   })
+  test('keeps the rest of a speech numbered with the page it began on', () => {
+    const out = mergeChunks([
+      { from: 1, to: 2, items: [line('ADA', 'I went down to the har', 2)] },
+      { from: 3, to: 4, items: [line('ADA', 'bour and it was gone.', 2, { continues: true }), line('BEN', 'Gone?', 3)] },
+    ])
+    expect(out).toHaveLength(2); expect(JSON.stringify(out[0])).toContain('it was gone')
+    // Two items from the page before are a page typed twice, and go.
+    expect(mergeChunks([{ from: 1, to: 2, items: [line('ADA', 'One.', 2)] }, { from: 3, to: 4, items: [line('CAL', 'Old.', 2, { continues: true }), line('CAL', 'Older.', 2), line('BEN', 'Gone?', 3)] }])).toHaveLength(2)
+  })
   test('the parts may arrive in any order', () => {
     const items = mergeChunks([{ from: 3, to: 4, items: [line('BEN', 'Second.', 3)] }, { from: 1, to: 2, items: [line('ADA', 'First.', 1)] }])
     expect(outline(make(items).play)).toEqual(['ada: First.', 'ben: Second.'])

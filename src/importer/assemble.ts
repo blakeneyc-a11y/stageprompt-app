@@ -71,7 +71,9 @@ export function mergeChunks(chunks: { from: number; to: number; items: RawItem[]
   const out: RawItem[] = []
   for (const chunk of [...chunks].sort((a, b) => a.from - b.from)) {
     // Page numbers are the model's own count, so only clear strays outside the range are dropped.
-    let items = chunk.items.filter(i => i.page === undefined || (i.page >= chunk.from && i.page <= chunk.to))
+    // The rest of a speech from the page before may carry that page's number: still this chunk's own.
+    const [first, next] = chunk.items, rest = first?.kind === 'line' && first.continues && first.page === chunk.from - 1 && (next?.page ?? chunk.from) >= chunk.from ? first : undefined
+    let items = chunk.items.map(i => (i === rest ? { ...i, page: chunk.from } : i)).filter(i => i.page === undefined || (i.page >= chunk.from && i.page <= chunk.to))
     if (out.length) items = dropRepeat(out, items)
     items.forEach((item, n) => {
       const prev = out.at(-1)

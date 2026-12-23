@@ -104,3 +104,9 @@ test('MRS. AMES: once only, in capitals', async () => {
   const { play } = await quickRead({ text: [...talk, ...talk, ['MRS. AMES', 'Your table is ready.'], ...talk].map(([w, s]) => `${w}: ${s}`).join('\n') })
   expect(play.characters).toHaveLength(3)
 })
+
+test('"Contact: …" after The End is not somebody', async () => {
+  const small = [...talk, ...talk].map(([w, s]) => `${w[0]}${w.slice(1).toLowerCase()}: ${s}`)
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx([...small, 'The End', 'Contact: the author, care of the theatre.'].map(t => par(run(t))).join('')) })
+  expect(play.characters).toHaveLength(2)
+})

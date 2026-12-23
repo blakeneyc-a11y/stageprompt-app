@@ -739,7 +739,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     const misplaced = style === 'above' && x !== undefined && spread < 4 && Math.abs(apart) > 12 && off > (centred ? 8 : Math.abs(apart) * 0.6)
     // A verse of capitals under a name is a song, not five more characters.
     const lyric = style === 'above' && gapped && !l.gap && !known
-    const plainMark = style === 'beside' && ((h.label === h.label.toUpperCase() && /^(?:(?:MR|MRS|MS|DR|ST|PROF|REV|CAPT|SGT)\.|[^.]){2,40}?[:\t]/.test(l.text)) || (i > talk && h.label !== h.label.toUpperCase() && !capitals && marks.some(m => m(l, h))))
+    const plainMark = style === 'beside' && ((h.label === h.label.toUpperCase() && /^(?:(?:MR|MRS|MS|DR|ST|PROF|REV|CAPT|SGT)\.|[^.]){2,40}?[:\t]/.test(l.text)) || (i > talk && i < ends && h.label !== h.label.toUpperCase() && !capitals && marks.some(m => m(l, h))))
     // The waiter with one line: his name must stand just as the others do, over words of ordinary speech.
     const next = lines[i + 1], before = lines[i - 1]
     const oneLiner = style === 'above' && i > opening && !!next && !/^(?:an?\s.*\b(?:play|comedy|drama|musical)\b|(?:written\s+)?by\b)/i.test(next.text) && !next.gap && !shouted(next.text) && nameKey(h.label).split(' ').length <= 3
