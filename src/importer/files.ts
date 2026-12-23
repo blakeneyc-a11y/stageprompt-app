@@ -22,6 +22,8 @@ export type TextLine = {
   /** Opening words set in a different face from the rest, as when **Jack** starts his line in bold. */
   lead?: string
   leadItalic?: boolean
+  /** The words after the name are in italics, as songs often are. */
+  sings?: boolean
   centred?: boolean
   /** Stretches of print with a wide space between them, as when two people speak side by side. */
   cells?: { x: number; t: string }[]
@@ -45,7 +47,7 @@ export type Source = {
 
 export const MAX_BYTES = 32 * 1024 * 1024
 const LINES_PER_STRETCH = 55
-const WIDE = /^([\p{Lu}\d][\p{Lu}\d.'’ -]*[\p{Lu}\d.]) {2,}(?=\S)/u
+const WIDE = /^([\p{Lu}\d][\p{Lu}\d.'’-]*(?: [\p{Lu}\d.'’-]+)*) {2,}(?=\S)/u
 
 const ascii = (b: Uint8Array, n: number) => String.fromCharCode(...b.subarray(0, n))
 const starts = (b: Uint8Array, ...sig: number[]) => sig.every((v, i) => b[i] === v)
@@ -214,6 +216,7 @@ function docxLines(doc: Node): TextLine[] {
         italic: solid.length > 0 && solid.every(r => r.i),
         bold: solid.length > 0 && solid.every(r => r.b),
         ...withLead(row.map(r => ({ t: r.t, face: /[\p{L}\d]/u.test(r.t) ? `${r.i}${r.b}` : '', italic: r.i, bold: r.b })).map((r, k, all) => (r.face ? r : { ...r, face: all.slice(0, k).findLast(x => x.face)?.face ?? all.find(x => x.face)?.face ?? '' })).filter(r => /[\p{L}\d]/u.test(r.t) || !r.t.trim()), silence(row.map(r => ({ t: r.t, bold: r.b })))),
+        ...sings(row.map(r => ({ t: r.t, italic: r.i }))),
         centred: n.alignment === 'center' || undefined,
         style: n.styleName ?? undefined,
       })
@@ -359,6 +362,9 @@ const ITALIC = /italic|oblique|slanted|-It\b/i, BOLD = /bold|black|heavy/i
 const silence = <T extends { t: string; bold?: boolean }>(row: T[]) => { const last = row.filter(r => r.t.trim()).at(-1); return last && !last.bold && /^\W*(?:…|\.{2,}|[—–?!-])\W*$/.test(last.t) ? row.slice(0, row.indexOf(last)).map(r => r.t).join('').trim() : undefined }
 const withLead = (runs: Parameters<typeof leadOf>[0], quiet?: string) => { const lead = leadOf(runs) ?? (runs.length && runs.every(r => r.bold) && quiet && quiet.length <= 40 ? quiet : undefined); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }) } : {} }
 
+/** Upright (or bold) to start with, slanted to the end. */
+const sings = (row: { t: string; italic?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)); return s.length > 1 && !s[0].italic && !!s.at(-1)!.italic && !/[)\]]\W*$/.test(row.map(r => r.t).join('').trim()) ? { sings: true } : {} }
+
 type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
 
 /** `usual` is the distance between lines elsewhere, for pages with too few lines to measure. */
@@ -421,6 +427,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
       gap: drop > leading * 1.22 || drop < 0,
       italic: every(ITALIC), bold: every(BOLD),
       ...withLead(solid.map(r => ({ t: (before.get(r) ?? '') + r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) })), silence(row.map(r => ({ t: (before.get(r) ?? '') + r.t, bold: BOLD.test(r.font) })))),
+      ...sings(row.map(r => ({ t: r.t, italic: ITALIC.test(r.font) }))),
       ...(cells.length > 1 && { cells: cells.map(c => ({ ...c, x: c.x - over })) }),
     }
   }).filter(l => l.text)

@@ -295,7 +295,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
   const joined = (line: LineItem, text: string, said: string) => {
     if (!said || carry.id !== line.id) return said
     const full = `${carry.text} ${said}`
-    return mark(text, said).score >= mark(text, full).score ? said : full
+    return mark(text, said).score > mark(text, full).score ? said : full
   }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
@@ -392,7 +392,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         let full = had ? `${had} ${said}` : said
         let g = mark(text, full)
         // Given the next few words, some carry on and some start the line again.
-        if (had && said) { const alone = mark(text, said); if (alone.score >= g.score) { g = alone; full = said } }
+        if (had && said) { const alone = mark(text, said); if (alone.score > g.score) { g = alone; full = said } }
         if (g.calledForLine || (said && mark(text, said).calledForLine)) return 'line' as const
         // "What is it… line?" Keep the part they had and give them the rest.
         if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) return { kept: full.replace(LINE_AT_END, '') }
@@ -638,7 +638,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       set({ notice: undefined })
       if (gate) { set({ phase: 'playing' }); deps.player.resume(); return openGate() }
       // They had been given the words when they stopped. Those stay up, and it still counts as prompted.
-      const line = current(), given = view.reveal > 0 && !view.cue && !!line && view.item === line && mine(line) && mode !== 'listen' && !cfg.live
+      // A nudge after a silence gives nothing away when the words are showing.
+      const line = current(), given = view.reveal > (help === 'full' && mode === 'run' ? 1 : 0) && !view.cue && !!line && view.item === line && mine(line) && mode !== 'listen' && !cfg.live
       launch(!given ? main : r => mode === 'cues' ? cues(r, false, true) : mode === 'build' ? build(r, true) : scene(r, true))
     },
     next() {
@@ -733,7 +734,7 @@ export function roughCut(first: string, rest: string, said: string[]): number {
   for (let cut = 0; cut <= h.length; cut++) { const n = before[cut] + after[h.length - cut] - Math.abs(cut - share) / (h.length + 1) / 2; if (n > most) { most = n; best = cut } }
   return best
 }
-const LINE_AT_END = /[\s,.?!…—-]+(?:(?:sorry|oh|yes|damn|what[’']?s (?:my|the)|can i have (?:my|the)|give me (?:my|the))[\s,.?!…—-]+)*(line|line,? please|prompt)[.?!]*$/i
+const LINE_AT_END = /[\s,.?!…—-]+(?:(?:sorry|oh|yes|damn|what[’']?s (?:my|the)(?: next)?|can i have (?:my|the)|give me (?:my|the))[\s,.?!…—-]+)*(line|line,? please|prompt(?:,? please)?)[.?!]*$/i
 /** Half a line, then "line?": what they had of it. */
 const driedAfter = (said: string, text: string) => (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && restOf(text, said.replace(LINE_AT_END, '')) ? said.replace(LINE_AT_END, '') : undefined)
 /** What was still to come when they stopped. They stopped where the opening of the line best holds what they said: the same word may well come round again later. */

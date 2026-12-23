@@ -1,0 +1,50 @@
+/** Titled scenes, songs, and names with a stop in them. */
+import { expect, test } from 'vitest'
+import { quickRead } from '../src/importer/quick'
+import { makeDocx, makePdf, outline, par, run, type Row } from './import-helpers'
+
+const talk: [string, string][] = [['JOAN', 'Shut the door.'], ['CALLUM', 'You shut it. You opened it.'], ['JOAN', 'My hands are full.'], ['CALLUM', 'They always are.'], ['JOAN', 'What time is it?'], ['CALLUM', 'Nearly six.']]
+const P = ([w, s]: [string, string]) => par(run(`${w}: ${s}`))
+const S = ([w, s]: [string, string]): Row => ({ x: 60, t: `${w}. ${s}`, up: 4 })
+const heading = (t: string) => `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${run(t, 'b')}</w:p>`
+const lines = (p: Parameters<typeof outline>[0]) => outline(p).filter(l => /^\w[\w-]*: /.test(l))
+const loud = (p: Parameters<typeof outline>[0]) => lines(p).map(l => l.toLowerCase())
+
+test('a scene called "The Pier" and a numbered song are not the end of the speech before', async () => {
+  const body = [...talk, ...talk].map(P).join('') + heading('The Pier') + par(run('That night. Rain.', 'i')) + talk.map(P).join('') + heading('No. 3: “Doors”') + talk.map(P).join('')
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(body) })
+  expect(loud(play)).toHaveLength(24)
+  expect(loud(play).filter(l => /nearly six/.test(l)).every(l => /nearly six\.$/.test(l))).toBe(true)
+  expect(play.scenes.map(s => s.title).join()).toContain('Pier')
+  const pdf = await quickRead({ name: 'a.pdf', bytes: await makePdf([[...talk, ...talk].map(S), [{ x: 180, t: 'The Pier', f: 'b' as const, up: 14 }, ...talk.map(S)], [...talk, ...talk].map(S)]) })
+  expect(loud(pdf.play).filter(l => /nearly six/.test(l)).every(l => /nearly six\.$/.test(l))).toBe(true)
+})
+test('a bold line somebody shouts is still theirs', async () => {
+  const body = [...talk, ...talk].map(P).join('') + par(run('JOAN: '), run('Get out!', 'b')) + talk.map(P).join('')
+  expect(loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play)).toContain('joan: get out!')
+})
+test('songs in italics stay with whoever sings them', async () => {
+  const body = [...talk, ...talk].map(P).join('') + par(run('She sits at the piano.', 'i')) + par(run('JOAN: '), run('There’s a door for the butler,', 'i')) + par(run('There’s a door for the maid,', 'i')) + par(run('And there’s one for the fellow', 'i')) + P(['CALLUM', 'Lovely.'])
+  const out = loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play)
+  expect(out.find(l => /butler/.test(l))).toMatch(/maid.*fellow/)
+  expect(out.some(l => /piano/.test(l))).toBe(false)
+})
+test('names in capitals with only spaces after them, one of them MR. ABBOTT', async () => {
+  const xs: [string, string][] = [...talk, ['MR. ABBOTT', 'Roads.'], ['JOAN', 'We have one.'], ['MR. ABBOTT', 'I am standing in some of it.'], ['CALLUM', 'Mind the bus.'], ['MR. ABBOTT', 'Which bus?']]
+  const page = (n: number) => [...xs.slice(n), ...xs.slice(0, n)].map(([w, s]): Row => ({ x: 60, t: `${w}  ${s}`, up: 3 }))
+  const { play } = await quickRead({ name: 'a.pdf', bytes: await makePdf([page(0), page(2), page(5)]) })
+  expect(play.characters).toHaveLength(3); expect(lines(play)).toHaveLength(33)
+})
+test('a wrapped line that finishes "the end."', async () => {
+  const text = [...talk.map(x => x.join(': ')), 'JOAN: I heard him cough. It always goes up at', 'the end.', ...talk.map(x => x.join(': '))].join('\n')
+  expect(loud((await quickRead({ text })).play)).toContain('joan: i heard him cough. it always goes up at the end.')
+})
+test('Joan – Shut the door.', async () => {
+  const text = [...talk, ...talk, ...talk].map(([w, s]) => `${w[0]}${w.slice(1).toLowerCase()} – ${s}`).join('\n')
+  expect(loud((await quickRead({ text })).play)).toHaveLength(18)
+})
+test('"Act One 23" at the top of a pasted page is not part of anybody’s speech', async () => {
+  const page = (n: number) => [`Act One ${n}`, ...[...talk.slice(n % 5), ...talk.slice(0, n % 5)].flatMap(([w, s]) => [`${w}: ${s}`, `And ${s.toLowerCase()}`])]
+  const { play } = await quickRead({ text: ['ACT ONE', ...[20, 21, 22, 23, 24, 25].flatMap(page)].join('\n') })
+  expect(lines(play)).toHaveLength(36); expect(outline(play).filter(l => /\d\d/.test(l))).toEqual([])
+})

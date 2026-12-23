@@ -1,12 +1,12 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, type CastVoice, type Play } from '../src/core/types'
+import { DEFAULT_SETTINGS, isLine, spoken, type CastVoice, type LineProgress, type Play } from '../src/core/types'
 import { saveNote, setCut } from '../src/core/director'
 import { exportPlay, importFile } from '../src/store/backup'
-import { audioKeys, clearAudio, deletePlay, getPlay, listPlays, putAudio, savePlay } from '../src/store/db'
+import { audioKeys, clearAudio, deletePlay, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
 import { setKeys, setSettings, settingsFor } from '../src/store/settings'
 import { estimate, keysFor, planScene } from '../src/voice/lineaudio'
-import { asStaged, sameScript } from '../src/core/practice'
+import { asStaged, recordAttempt, sameScript } from '../src/core/practice'
 import { samplePlay } from './store-sample'
 const v = (id: string): CastVoice => ({ provider: 'elevenlabs', voiceId: id, name: id })
 const base = (more: Partial<Play> = {}): Play => { const p = samplePlay({ me: undefined, ...more }); return { ...p, characters: p.characters.map((c, i) => ({ ...c, voice: v('v' + i) })), narrator: { ...p.narrator, voice: v('nar') } } }
@@ -78,4 +78,43 @@ it('9 own second device, set up from the cast file, then own copy, then the old 
   await savePlay(base({ view: 'director', updatedAt: 1000 })); const f = await castFile(); await update(p => setCut(p, 'l3', true), 3000); await update(p => saveNote(p, note), 3100); const o = await own()
   await fresh(); await importFile(f); await update(p => ({ ...p, view: 'director' }), 1100); await importFile(o); await importFile(f)
   expect({ cuts: await cuts(), notes: (await getPlay('p1'))!.notes?.length ?? 0 }).toEqual({ cuts: ['l3'], notes: 1 })
+})
+
+const opened = async (b: Blob) => { const warn: string[] = []; await importFile(b, { onWarning: w => warn.push(w) }); return warn.filter(w => !/without the recorded/.test(w)) }
+const words = async (id: string) => (await getPlay('p1'))!.scenes[0].items.filter(isLine).filter(i => i.id === id).map(spoken)[0]
+const cutOf = async (id: string) => !!(await getPlay('p1'))!.scenes[0].items.find(i => i.id === id)!.cut
+it('maker never touches the script; director cuts, sends, cuts more, sends again', async () => {
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const made = await castFile(), maker = (await getPlay('p1'))!
+  await fresh(); await importFile(made); await update(p => ({ ...p, view: 'director' }), 1500)
+  await update(p => setCut(p, 'l3', true), 3000); const d1 = await castFile()
+  await update(p => setCut(p, 'l1', true), 5000); const d2 = await castFile()
+  await fresh(); await savePlay(maker)
+  const w1 = await opened(d1), w2 = await opened(d2)
+  expect({ w1, w2, cuts: [await cutOf('l1'), await cutOf('l3')] }).toEqual({ w1: [], w2: [], cuts: [true, true] })
+})
+for (const key of ['', 'k']) it(`cast member corrects their own misread line; director sends only a new note (key "${key}")`, async () => {
+  await savePlay(base({ view: 'director', updatedAt: 1000 })); const c1 = await castFile()
+  await update(p => saveNote(p, { id: 'n1', kind: 'acting', text: 'Slower', at: 1, item: 'l1' }), 9000); const c2 = await castFile()
+  await fresh(key); await importFile(c1); await update(p => ({ ...p, me: ['c1'], view: undefined }), 1500)
+  await update(says('l2', 'Is that everything he wrote to us?'), 2000)
+  let pr: LineProgress | undefined; for (const at of [3000, 9e6, 9e8]) pr = recordAttempt(pr, 'l2', { at, mode: 'cues', score: 100, said: 'x', help: 'hidden', prompted: false }); await saveProgress('p1', pr!)
+  const box0 = pr!.box, w = await opened(c2)
+  expect({ words: await words('l2'), box: (await getProgress('p1')).get('l2')!.box, w }).toEqual({ words: 'Is that everything he wrote to us?', box: box0, w: [] })
+})
+it('director has made cuts, not yet sent; the actor corrects one line and shares again', async () => {
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const m1 = await castFile()
+  await update(says('l2', 'Is that everything he wrote to us?'), 5000); const m2 = await castFile()
+  await fresh(); await importFile(m1); await update(p => ({ ...p, view: 'director' }), 1500)
+  await update(p => setCut(p, 'l1', true), 3000); await update(p => setCut(p, 'l3', true), 3100)
+  const w = await opened(m2)
+  expect({ cuts: [await cutOf('l1'), await cutOf('l3')], told: w.length > 0 }).toEqual({ cuts: [false, false], told: true })
+})
+
+it('the maker corrects a line while the director cuts one: the director keeps their cut, and the maker is told', async () => {
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const first = await castFile()
+  await update(says('l2', 'Is that everything he wrote to us?'), 2000); const second = await castFile(), maker = (await getPlay('p1'))!
+  await fresh(); await importFile(first); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => setCut(p, 'l1', true), 3000)
+  expect(await opened(second)).toHaveLength(1); expect(await cutOf('l1')).toBe(true)
+  await update(p => saveNote(p, { id: 'n', kind: 'acting', text: 'Slower', at: 1, item: 'l1' }), 4000); const back = await castFile()
+  await fresh(); await savePlay(maker); expect(await opened(back)).toHaveLength(1)
 })

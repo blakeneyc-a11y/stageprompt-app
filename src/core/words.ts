@@ -69,6 +69,11 @@ export const CASUAL = new Map(Object.entries({
   "'em": 'them', "'cause": 'because', cause: 'because', cuz: 'because', coz: 'because', cos: 'because', "'cos": 'because', "'bout": 'about', "'til": 'till', "'till": 'till',
   "'round": 'around', "ol'": 'old', "an'": 'and', "'n'": 'and', "'n": 'and', "n'": 'and', "o'": 'of', "wi'": 'with', ya: 'you', yer: 'your', "'er": 'her', "'im": 'him', "'e": 'he',
   "'is": 'his', "'ave": 'have', "'ere": 'here', "'nother": 'another', "'course": 'course', "'kay": 'okay', "'fraid": 'afraid', "'scuse": 'excuse', "s'pose": 'suppose', "t'": 'the', "th'": 'the',
+  ye: 'you', yous: 'you', youse: 'you', naw: 'no', fer: 'for', git: 'get', jus: 'just', tole: 'told', fella: 'fellow', feller: 'fellow', ole: 'old', lil: 'little', "li'l": 'little', probly: 'probably', "prob'ly": 'probably',
+  da: 'the', dat: 'that', dis: 'this', dem: 'them', dese: 'these', dose: 'those', dere: 'there', nothin: 'nothing', somethin: 'something', wot: 'what', wos: 'was', "'spect": 'expect', "'spose": 'suppose', "'ow's": "how's", "'e's": "he's",
+  "cain't": "can't", cannae: "can't", didnae: "didn't", dinnae: "don't", dinna: "don't", willnae: "won't", wasnae: "wasn't", couldnae: "couldn't", wouldnae: "wouldn't", isnae: "isn't", havenae: "haven't", hasnae: "hasn't", doesnae: "doesn't",
+  shoulda: "should've", coulda: "could've", woulda: "would've", musta: "must've", mighta: "might've",
+  ssh: 'shh', sshh: 'shh', hmph: 'humph', humph: 'hmph', phew: 'whew', whew: 'phew', aw: 'aww', aww: 'aw', jeez: 'geez', geez: 'jeez', oops: 'whoops', whoops: 'oops', inquire: 'enquire', enquire: 'inquire', forward: 'forwards', forwards: 'forward',
   "g'night": 'goodnight', "g'bye": 'goodbye', "jus'": 'just', yeh: 'yeah', "ta'en": 'taken', "'gainst": 'against', "'twixt": 'betwixt', "'neath": 'beneath', "'mongst": 'amongst', "'pon": 'upon', "'tween": 'between',
 }))
 

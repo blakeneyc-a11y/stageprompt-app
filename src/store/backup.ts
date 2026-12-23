@@ -140,7 +140,7 @@ const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = [], binned
   return all.length ? all : undefined
 }
 /** Only someone directing can delete a note. For an actor these are the director's, who may have put one back on the list since. */
-const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !theirs.notes?.some(n => n.id === id)))
+const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' || !mine.received ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !theirs.notes?.some(n => n.id === id)))
 /** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
 const notesFromDirector = (mine: Play, theirs: Play) =>
   !mine.received || mine.view === 'director' ? joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || !theirs.binned?.includes(n.id)), binnedAfter(mine, theirs))
@@ -185,7 +185,7 @@ export function mergePlays(mine: Play, theirs: Play, fromDirector = false, voice
     ...(me && { me }),
     view: mine.view,
     // Whoever made the play here has recordings of their own to go on using.
-    madeWith: undefined, ...known('madeWith', fromDirector && mine.received ? theirs.madeWith : mine.madeWith), received: undefined, ...known('received', mine.received), copyAt: undefined, ...known('copyAt', taken ? theirs.copyAt : !mine.received ? mine.copyAt : base.copyAt ?? mine.copyAt),
+    madeWith: undefined, ...known('madeWith', fromDirector && mine.received ? theirs.madeWith : mine.madeWith), received: undefined, ...known('received', mine.received), copyAt: undefined, ...known('copyAt', taken ? (ownCuts(mine, theirs) ? mine.copyAt : theirs.copyAt) : !mine.received ? (fromDirector && base === theirs ? theirs.scriptAt : base.copyAt ?? mine.copyAt) : base.copyAt ?? mine.copyAt),
     binned: undefined, ...(gone.length && { binned: gone }),
     notes: fromDirector ? notesFromDirector(mine, theirs) : joinNotes(newer.notes, older.notes, gone),
     createdAt: Math.min(mine.createdAt, theirs.createdAt), updatedAt: newer.updatedAt,
@@ -219,6 +219,12 @@ const takeCastCopy = (mine: Play, theirs: Play): Play => {
 
 /** The same script, voiced since by somebody else in the cast. */
 const voicesFrom = (mine: Play, theirs: Play): Play => ({ ...mine, characters: mine.characters.map(c => ({ ...c, ...known('voice', c.voice ?? theirs.characters.find(x => x.id === c.id)?.voice) })), narrator: { ...mine.narrator, ...known('voice', mine.narrator.voice ?? theirs.narrator.voice) } })
+
+/** The rest of what they sent, around the words and cuts as they are here. */
+const keepScript = (mine: Play, theirs: Play): Play['scenes'] => theirs.scenes.map(s => {
+  const m = mine.scenes.find(x => x.id === s.id), by = new Map(s.items.map(i => [i.id, i]))
+  return m ? { ...s, items: m.items.map(i => { const t = by.get(i.id); return t && isLine(t) && isLine(i) && spoken(t) === spoken(i) ? { ...t, who: i.who, segs: i.segs, cut: i.cut } : i }) } : s
+})
 
 export type ImportOptions = {
   /** Counts the voices being stored. Ends short of the total when the device runs out of room. */
@@ -264,9 +270,12 @@ export async function importFile(file: Blob, { onProgress, onWarning, onPart }: 
   // The same copy again, usually for the rest of its voices, or one from before. What they have done to the script since stands.
   const had = !!data.madeWith && !!mine?.received && mine.copyAt !== undefined && data.play.updatedAt <= mine.copyAt
   if (had && data.play.updatedAt < mine!.copyAt!) onWarning?.('You already have a newer copy than this one, so your script stays as it is.')
+  // Put right here since the copy they have, in a script the sender hasn't touched: only the rest is new.
+  const own = !!data.madeWith && !!mine && !had && (mine.received ? (mine.scriptAt ?? 0) > (mine.copyAt ?? 0) : basedOn !== undefined && (mine.scriptAt ?? 0) > basedOn && mine.scriptAt !== mine.copyAt)
+  if (own && mine!.received && (data.play.scriptAt ?? 0) <= (mine!.copyAt ?? 0)) Object.assign(data.play, { scriptAt: Math.max(mine!.scriptAt!, data.play.updatedAt + 1), scenes: keepScript(mine!, data.play) })
   const play = !mine ? data.play : had ? (sounds.length ? voicesFrom(mine, data.play) : mine) : adopt && mine.received && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith, !!sounds.length)
   if (data.madeWith && mine && !had && (!mine.received || ownCuts(mine, data.play)) && !sameScript(play, data.play)) onWarning?.('Your script was changed after this copy was made, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
-  else if (data.madeWith && mine && !mine.received && basedOn !== undefined && (mine.scriptAt ?? 0) > basedOn && !sameScript(play, mine)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected after sharing yours isn’t in it.')
+  else if (own && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy isn’t in it.')
   // Only good for telling which notes to drop from a copy already here.
   if (!mine && data.madeWith) delete play.binned
   // With no key here, the recordings in the file are all there is, so they have to be findable.

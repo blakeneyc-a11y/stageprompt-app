@@ -39,3 +39,14 @@ describe('words printed with letters left out', () => {
   it.each([['He’s here.', 'hers here'], ['I lov’d him.', 'I love him'], ['He can’t.', 'he cant not']])('%s heard as %s is not', (t, said) => expect(grade(t, said).score).toBeLessThan(90))
   it('doesn’t let the same extra word pass twice as a restart', () => expect(grade('Rich, poor, it makes no difference to me.', 'not rich, not poor, it makes no difference to me').score).toBeLessThan(80))
 })
+
+describe('accents as they are printed', () => {
+  it.each([
+    ['’Ello, love. ’Ow’s yer ’ead this mornin’?', 'Hello, love. How’s your head this morning?'],
+    ['’E left ’is ’at at ’ome.', 'He left his hat at home.'],
+    ['She shoulda told somebody ’fore she went.', 'She should’ve told somebody before she went.'],
+    ['He tole me yer leavin’.', 'He told me you’re leaving.'],
+    ['I didnae see him, and I cannae help ye.', 'I didn’t see him, and I can’t help you.'],
+  ])('%s', (line, said) => { expect(grade(line, said).score).toBeGreaterThanOrEqual(96) })
+  it('still minds a different word', () => { expect(grade('I left it at the shop.', 'I left it hat the shop.').score).toBeLessThan(100) })
+})

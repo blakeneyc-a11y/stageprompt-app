@@ -104,7 +104,7 @@ function MicTest() {
   const [state, setState] = useState<'idle' | 'ask' | 'on' | 'wait'>('idle')
   const [said, setSaid] = useState('')
   const lamp = useRef<HTMLSpanElement>(null), ear = useRef<Listener | undefined>(undefined)
-  useEffect(() => () => ear.current?.close(), [])
+  useEffect(() => () => { ear.current?.close(); ear.current = undefined }, [])
   async function test() {
     setSaid('')
     player.unlock()
@@ -115,6 +115,7 @@ function MicTest() {
     setState('ask')
     try {
       await l.warmUp()
+      if (ear.current !== l) return
       setState('on')
       const h = await l.start({ expectedWords: 5, onLevel: n => lamp.current?.style.setProperty('--level', n.toFixed(2)), onSpoken: () => setState('wait') })
       setSaid(h.said ? `I heard: “${h.said}”` : 'I didn’t hear anything. Check which microphone is in use.')

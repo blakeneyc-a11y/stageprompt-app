@@ -94,3 +94,25 @@ it('run: silent twice, paused, play', async () => {
   await h.say('I never sold the horse to that man in the market')
   expect(h.attempts).toEqual([{ score: 100, prompted: true }])
 })
+
+it('words showing, stopped by silence, then play: nobody gave them anything', async () => {
+  const h = hands([L('ada', 'Where is it?'), L('ned', 'I never sold the horse to that man in the market.'), L('ada', 'Good.')])
+  h.s.start(); await tick(); await h.end()
+  await h.silence(); await h.end(); await tick()
+  if (h.listening()) { await h.silence(); await h.end(); await tick() }
+  expect(h.phase()).toBe('paused')
+  h.s.resume(); await tick(); for (let i = 0; i < 3 && !h.listening(); i++) await h.end()
+  await h.say('I never sold the horse to that man in the market')
+  expect(h.attempts).toEqual([{ score: 100, prompted: false }])
+})
+const SPEECH = 'When I was a boy my father took me down to the harbour every Sunday to watch the boats come in, and he would tell me the name of each one and where it had been. I never knew if he was making them up. It did not matter then, and I doubt it matters now.'
+for (const mode of ['cues', 'build', 'run', 'offbook'] as const) for (const [one, two] of [[5, 11], [6, 14], [8, 20], [16, 40]]) it(`${mode}: "line" after ${one} words and again after ${two}, then the rest`, async () => {
+  const mine = L('ned', SPEECH), items = [L('ada', 'What did he do on Sundays?'), mine, L('ada', 'Good.')], w = SPEECH.replace(/[.,]/g, '').split(' ')
+  const h = hands(items, { mode, help: 'hidden', step: 99, ...((mode === 'cues' || mode === 'build') && { lines: [{ scene: { id: 's', title: 'T', items }, line: mine }] }) } as Partial<Config>)
+  const mic = async () => { for (let i = 0; i < 6 && !h.listening(); i++) await h.end() }
+  h.s.start(); await tick(); await mic()
+  await h.say(w.slice(0, one).join(' ') + ' line'); await mic()
+  await h.say(w.slice(one, two).join(' ') + ' line'); await mic()
+  await h.say(w.slice(two).join(' ')); await tick()
+  expect(h.attempts[0]).toEqual({ score: 100, prompted: true })
+})

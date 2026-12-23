@@ -130,7 +130,9 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     if (ELIDED.test(e.raw) && !KEPT.test(e.raw) && filledIn(e.raw).test(h.raw)) return ok
     if (h.raw === 'until' && /^'?till?$/.test(e.raw)) return ok
     const eCas = CASUAL.get(e.raw), hCas = CASUAL.get(h.raw)
-    if (eCas && (eCas === h.raw || eCas === hCas)) return ok
+    if (eCas && (eCas === h.raw || eCas === hCas || toTokens([{ t: eCas }])[0]?.key === h.key)) return ok
+    // "'Ome", "'fore", "'cept": the front of the word left off.
+    if (e.front && h.raw.endsWith(e.raw) && /^(?:h|th|a|be|un|in|ex|al|re|de)$/.test(h.raw.slice(0, -e.raw.length))) return ok
     if (hCas && hCas === e.raw) return close(small(.2, 0))
     const wrong: Mark = { s: 'wrong', cost: Math.max(we, h.neg || e.neg ? 1.2 : wh * (h.closed ? .5 : .9)) + .01 }
     if (e.neg !== h.neg) return wrong

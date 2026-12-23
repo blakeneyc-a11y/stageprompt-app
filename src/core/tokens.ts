@@ -21,6 +21,8 @@ export type Token = {
   /** "a" in "a hundred", "one" in "one hundred"; absent for digits. */
   lead?: string
   digits?: boolean
+  /** Printed with its opening letters left off: 'ome, 'fore. */
+  front?: boolean
   /** Came from a symbol such as $, so any word for it will do. */
   sym?: boolean
   name?: boolean
@@ -72,7 +74,7 @@ const th = (n: number) => {
   return n + (t > 10 && t < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')
 }
 
-type Piece = { raw: string; at: number[]; num?: string; lead?: string; digits?: boolean; sym?: boolean; stutter?: boolean; /** Two hums that may be an answer or only a pause for thought. */ hum?: boolean }
+type Piece = { raw: string; front?: boolean; at: number[]; num?: string; lead?: string; digits?: boolean; sym?: boolean; stutter?: boolean; /** Two hums that may be an answer or only a pause for thought. */ hum?: boolean }
 
 /** "Uh huh", "uh-huh" and "mm-hmm" are one word however they are spelt. "Mm, hmm" may be, and "Uh, hmm, the boat" isn't. */
 function joinUhHuh(ps: Piece[]): Piece[] {
@@ -147,12 +149,13 @@ function pieces(t: string, at: number): Piece[] {
       raw = CASUAL.has(raw.replace(/'$/, '')) && /^'/.test(raw) ? raw.replace(/'$/, '') : CASUAL.has(raw.replace(/^'/, '')) && /'$/.test(raw) ? raw.replace(/^'/, '') : raw.replace(/^'|'$/g, '')
     }
     if (!raw) return
+    const front = /^'[^']+$/.test(w) && !raw.startsWith("'")
     const next = found[i + 1]
     const stutter = stutters && next !== undefined && raw.length <= 2 && next.startsWith(raw)
     raw = (/^m{3,}$/.test(raw) ? 'mm' : raw.replace(/^o{3,}(?=h|f|$)/, 'oo')).replace(/(\p{L})\1{2,}/gu, '$1').replace(/^([oea])hh$/, '$1h')
     raw = BARE.get(raw) ?? (raw === 'etc' ? 'etcetera' : raw)
     if (/^\d+(st|nd|rd|th|s)?$/.test(raw)) out.push(one(raw, { num: raw, digits: true, stutter }))
-    else out.push(one(raw, { stutter }))
+    else out.push(one(raw, { stutter, ...(front && { front }) }))
   })
   return out
 }

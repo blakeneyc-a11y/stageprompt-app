@@ -121,6 +121,9 @@ export function withoutFurniture(lines: TextLine[], paged: boolean): TextLine[] 
   })
 }
 
+/** The 4 of "Scene 4" is no page number. That of "Act One 23" is. */
+const ownNumber = (t: string) => /\b(?:act|part|episode|scene|tableau|sc\.)\s+\d{1,3}$/i.test(t) && !!headingOf(t)
+
 /** Text copied out of a PDF brings its page numbers and running heads along, in the middle of whatever was being said. They come round at even steps; nothing in a play does. */
 function withoutPastedPages(lines: TextLine[]): TextLine[] {
   const even = (at: number[], slack = 0.6) => { const steps = at.slice(1).map((x, k) => x - at[k]), m = median(steps); return m >= 12 && m <= 90 && steps.every(s => s > m / (1 + slack) && s < m * (1 + slack)) }
@@ -141,8 +144,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   // A running head stands beside its page number, on the same line or the next, and the number goes up each time.
   const headed = new Map<string, { n: number; at: number[] }[]>()
   lines.forEach((l, i) => {
-    // "Scene 4" is not a page.
-    if (headingOf(l.text)) return
+    if (ownNumber(l.text)) return
     const m = /^(?:(\d{1,4})\s+(\D{3,60})|(\D{3,60}?)\s+(\d{1,4}))$/.exec(l.text)
     const add = (t: string, n: number, at: number[]) => headed.set(t.toLowerCase().trim(), [...(headed.get(t.toLowerCase().trim()) ?? []), { n, at }])
     if (m) return add(m[2] ?? m[3], Number(m[1] ?? m[4]), [i])
@@ -150,7 +152,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   })
   for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
-  lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text) && !(/\d$/.test(l.text) && headingOf(l.text))) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
+  lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text) && !ownNumber(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
   const heads: number[][] = []
   for (const [, all] of at) {
     // The title itself may stand at the top as well.
@@ -224,9 +226,10 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
 
 /** "JOAN Shut the door.": names in capitals and then only a space, as some publishers set them. Believed only when most lines would otherwise have no speaker. */
 function spacedNames(lines: TextLine[]): TextLine[] {
-  const usual = lines.filter(l => !l.italic && (l.lead || CAPS_ALONE.test(l.text) || CAPS_BESIDE.test(l.text) || PLAIN_BESIDE.test(l.text))).length
+  const marked = (t: string) => { const m = CAPS_BESIDE.exec(t); return !!m && !onlyTitle(m[1], t) }
+  const usual = lines.filter(l => !l.italic && (l.lead || CAPS_ALONE.test(l.text) || marked(l.text) || PLAIN_BESIDE.test(l.text))).length
   const could = lines.map(l => {
-    if (l.italic || l.bold || headingOf(l.text) || CAPS_BESIDE.test(l.text)) return []
+    if (l.italic || l.bold || headingOf(l.text) || marked(l.text)) return []
     const words = l.text.split(' '), out: string[] = []
     for (let n = 1; n <= 4 && n < words.length && re(CAPS_NAME, '').test(words.slice(0, n).join(' ')); n++) if (/^[“"'‘(\[…—–.-]*(?:\p{Lu}(?!\p{Lu})|[(\[…—])/u.test(words[n])) out.push(words.slice(0, n).join(' '))
     return out.filter(labelOk)
@@ -542,6 +545,8 @@ const PLAIN_ALONE = re(PLAIN_NAME, '\\s*:')
 const CAPS_BESIDE = re(CAPS_NAME, '(?:\\t|\\s*[:.;](?!\\.)\\s*(?:--|[-–—])?|\\s*\\.?\\s*(?:[–—]|--)|\\s+-(?=\\s)|(?<=[)\\]])\\s)\\s*(\\S.*)')
 const PLAIN_BESIDE = re(PLAIN_NAME, '(?:\\t|\\s*([:.])(?!\\.)\\s*(?:--|[-–—])?)\\s*(\\S.*)')
 
+const PLAIN_DASH = re(PLAIN_NAME, '\\s+[–—-]\\s+(\\S.*)')
+
 /** Something to say, or a silence printed as "…". Not the end of a direction: "[Enter Ann and\nTom.]" */
 const SAYS = /[\p{L}\d]|\.{2,}|[…?!]|^\W*(?:[–—-]|\. \.)\W*$/u
 /** "SOUND: A DOOR." and "MUSIC: UP AND UNDER." are cues for the crew, whatever the layout. */
@@ -593,6 +598,9 @@ function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   if (caps && !onlyTitle(caps[1], l.text) && labelOk(caps[1]) && SAYS.test(caps[3])) return { label: caps[1], aside: realAside(caps[2]), rest: caps[3], cont: CONT.test(caps[2] ?? '') }
   const plain = PLAIN_BESIDE.exec(l.text)
   if (plain && !onlyTitle(plain[1], l.text) && labelOk(plain[1]) && SAYS.test(plain[4])) return { label: plain[1], aside: realAside(plain[2]), rest: plain[4], plain: plain[3] ?? '\t' }
+  // "Joan – Shut the door." Believed on the same terms as "Joan. Shut the door."
+  const dash = PLAIN_DASH.exec(l.text)
+  if (dash && labelOk(dash[1]) && SAYS.test(dash[3])) return { label: dash[1], aside: realAside(dash[2]), rest: dash[3], plain: '.' }
   return undefined
 }
 
@@ -674,8 +682,9 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     for (const [i, h] of main) { const k = nameKey(h.label), n = sung.get(k) ?? 0; if (n && n >= plain.get(k)! / 2 && !listed.find(h.label)) main.delete(i) }
   }
 
+  const times1 = tally(main), often1 = (i: number) => times1.get(nameKey(splitLabel(main.get(i)?.label ?? '')[0] ?? '')) ?? 0
   // DOTTIE: "LUZ." A name straight under a name is what the first one says.
-  if (style === 'above') for (const i of [...main.keys()].sort((a, b) => a - b)) if (main.has(i - 1) && !lines[i].gap && (i - 2 < 0 || !main.has(i - 2) || lines[i - 1].gap)) main.delete(i)
+  if (style === 'above') for (const i of [...main.keys()].sort((a, b) => a - b)) if (main.has(i - 1) && !lines[i].gap && (i - 2 < 0 || !main.has(i - 2) || lines[i - 1].gap)) main.delete(often1(i) >= 3 && often1(i - 1) < 3 ? i - 1 : i)
 
   // Where names usually stand, to tell a name from a shouted line.
   const count = tally(main), alone = tally(new Map([...main].filter(([, h]) => splitLabel(h.label).length === 1)))
@@ -917,12 +926,14 @@ type Para = { text: string; page: number; i: number; indent: 'speech' | 'other' 
 function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: number }, kind?: Source['kind']) {
   const { heads, style, names } = layout
   const body = [...heads.keys()].filter(i => i >= span.from && i < span.to)
-  const paras = kind === 'docx' || (kind === 'text' && lines.slice(span.from, span.to).some(l => l.text.length > 160))
+  const paras = kind === 'docx' || (kind === 'text' && lines.slice(span.from, span.to).filter(l => l.text.length > 160).length > (span.to - span.from) / 250)
   const wrapped = !paras && median(lines.slice(span.from, span.to).map(l => l.text.length)) < 90
 
   // Horizontal positions, measured per page because scans drift.
   const first = (i: number) => (isBracketed(lines[i + 1]?.text ?? '') && lines[i + 2] && !lines[i + 2].gap && !heads.has(i + 2) ? i + 2 : i + 1)
-  const anchor = pageMedian(lines, style === 'above' ? body.filter(i => lines[i + 1] && !heads.has(i + 1)).map(first) : body)
+  const starts = style === 'above' ? body.filter(i => lines[i + 1] && !heads.has(i + 1)).map(first) : body
+  const usualX = median(starts.map(i => lines[i].x)), near = new Set(starts.filter(i => Math.abs(lines[i].x - usualX) < 10).map(i => lines[i].page))
+  const anchor = pageMedian(lines, starts.filter(i => !near.has(lines[i].page) || Math.abs(lines[i].x - usualX) < 10))
   const nameX = pageMedian(lines, body)
   const step = median([...anchor].map(([p, x]) => x - (nameX.get(p) ?? x)))
   const xAt = (page: number) => anchor.get(page) ?? (nameX.has(page) ? nameX.get(page)! + step : modeX(lines, page))
@@ -941,7 +952,22 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const indents = wrapped && elsewhere.length >= 2
   // Where indents clearly mark directions, trust them over the wording.
   const sureIndents = indents && elsewhere.length > Math.max(6, (span.to - span.from) * 0.03)
-  const dirX = median(elsewhere.map(rel))
+  const namesUp = names.people.flatMap(p => [p.name, ...p.aliases]).map(n => n.toUpperCase()).filter(n => n.length > 1)
+  const underName = new Set<TextLine>()
+  if (style === 'above') for (const i of body) for (let k = i + 1; k < span.to && !heads.has(k) && !lines[k].gap; k++) if (!isBracketed(lines[k].text)) underName.add(lines[k])
+  const apartLines = elsewhere.filter(l => !underName.has(l)), sung = [...underName].filter(l => !l.italic && !speechAt(rel(l)) && Math.abs(rel(l)) > tol)
+  const dirX = median((apartLines.length >= 2 ? apartLines : elsewhere).map(rel))
+  /** Songs in italics: slanted from the name on, or all that stands under a name. */
+  const song = new Set<TextLine>()
+  const lean = (l?: TextLine) => !!l?.italic && !isBracketed(l.text) && !/^[([]/.test(l.text) && !headingOf(l.text)
+  for (const i of body) {
+    let k = i + 1
+    const open = heads.get(i)!.rest ? !!lines[i].sings : style === 'above' && lean(lines[k]) && !lines[k].gap
+    if (!open) continue
+    if (!heads.get(i)!.rest) { let e = k; while (e < span.to && !heads.has(e) && !lines[e].gap) e++; if (!lean(lines[e - 1])) continue }
+    for (let end = 0; k < span.to && !heads.has(k) && lean(lines[k]) && !(lines[k].gap && looksLikeDirection(lines[k].text, namesUp)) && !(paras && looksLikeDirection(lines[k].text, namesUp)); k++) { if (lines[k].gap && Math.abs(lines[k].x - lines[k - 1].x) > 3) break; song.add(lines[k]); end++ }
+  }
+  const songX = sung.length >= 4 && Math.abs(median(sung.map(rel)) - dirX) > tol ? median(sung.map(rel)) : undefined
   const italics = lines.slice(span.from, span.to).some(l => l.italic)
   // If plain print stands apart and directions are in italics, that print is somebody talking.
   const leaning = elsewhere.length > 2 && elsewhere.filter(l => l.italic).length > elsewhere.length * 0.5
@@ -994,6 +1020,11 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     offstage = who && /\b(?:exits?|exeunt|leaves|goes (?:out|off)|is gone|runs (?:out|off))\b/i.test(t) && mentions(t, [who.name, ...who.aliases]) && !/\b(?:re-?enters?|returns)\b/i.test(t) ? who.name : undefined
   }
 
+  const rest = lines.slice(span.from, span.to).filter((l, k) => !heads.has(k + span.from) && !headingOf(l.text))
+  const few = (f: (l: TextLine) => unknown) => rest.filter(f).length < Math.max(3, rest.length * 0.08)
+  const rareBold = few(l => l.bold && !isBracketed(l.text) && l.text.length > 70), rareCentre = few(l => l.centred && l.text.length > 70)
+  const hasScenes = lines.slice(span.from, span.to).some(l => headingOf(l.text)?.scene)
+  const titled = (l: TextLine) => ((l.bold && rareBold) || (l.centred && rareCentre)) && (l.gap || paras) && !l.italic && l.text.length < 60 && !isBracketed(l.text) && !/[.,;…—-]$/.test(l.text) && !CUE.test(l.text)
   const spaced = body.filter(i => lines[i].gap).length > body.length * 0.7
   let para: Para | undefined, heard = false
   const flush = () => {
@@ -1011,6 +1042,8 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     // So does one that stands where second lines stand, with no space above it where new speeches have some.
     else if (bracketed) dir = heard && !(hangs && style === 'beside' && spaced && p.indent === 'speech' && (!p.gap || lines[p.i].page !== lines[p.i - 1]?.page)) && (p.gap || p.indent === 'other' || standsAlone(p.text, capsNames))
     // Print straight under a name is speech, unless it stands exactly where directions stand.
+    else if (song.has(lines[p.i]) && !(paras && judged === '')) dir = false
+    else if (songX !== undefined && Math.abs(rel(lines[p.i]) - songX) <= tol && !p.italic) dir = false
     else if (indents && p.indent === 'other' && !(slanted && !p.italic)) dir = (heard && !(leaning && !p.italic && !looksLikeDirection(p.text, capsNames))) || Math.abs(rel(lines[p.i]) - dirX) <= tol
     else if (italics && p.italic) dir = true
     else if (!heard) dir = false
@@ -1037,6 +1070,12 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
       speaking = undefined
       continue
     }
+    if (!head && !reply && speaking && !(para && unclosed(para.text)) && titled(l)) {
+      flush()
+      items.push({ kind: hasScenes ? 'dir' : 'scene', text: l.text, page: l.page })
+      speaking = undefined
+      continue
+    }
     if (head) {
       flush()
       speaking = splitLabel(head.label)
@@ -1051,7 +1090,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
       }
       continue
     }
-    if (!reply && (isEnding(l.text) || (isBreak(l.text) && (l.gap || l.centred || isBracketed(l.text))))) {
+    if (!reply && ((isEnding(l.text) && (l.gap || l.centred || /^\W*[\p{Lu}]/u.test(l.text))) || (isBreak(l.text) && (l.gap || l.centred || isBracketed(l.text))))) {
       flush()
       items.push({ kind: 'dir', text: unwrap(l.text.trim()), page: l.page })
       speaking = undefined

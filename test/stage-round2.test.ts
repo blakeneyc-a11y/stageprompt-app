@@ -83,7 +83,7 @@ it.each(['line?', 'Line, please.', 'Sorry, line?'])('half a line, then “%s”,
   for (const mode of ['run', 'cues'] as const) {
     let n = 0; got.length = 0
     const s = createSession({ play: playOf([scene]), scene, mode, help: 'hidden', ...(mode === 'cues' && { lines: [{ scene, line }] }), settings: DEFAULT_SETTINGS, onAttempt: (_: LineItem, a: { score: number; prompted?: boolean }) => { got.push([a.score, !!a.prompted]) } }, {
-      sleep: () => tick(15), player: { play: async () => 'ended', speak: async () => 'ended', stop() {}, pause() {}, resume() {} },
+      sleep: () => tick(15), player: { play: async () => 'ended', speak: async () => { await tick(5); return 'ended' }, stop() {}, pause() {}, resume() {} },
       listener: { start: async (o: { onSpoken?: (n: number) => void }) => { o.onSpoken?.(1); return n < 2 ? { said: goes[n++], ms: 1 } : new Promise(() => {}) }, finish() {}, cancel() {} },
     } as never)
     s.start(); for (let i = 0; i < 400 && !got.length; i++) await tick(5)
