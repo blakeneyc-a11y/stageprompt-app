@@ -122,6 +122,10 @@ export type DirectorNote = {
   /** Stays on the director's device. */
   private?: boolean
   done?: boolean
+  /** When it was last reworded or ticked, so that the later of two copies stands. */
+  changedAt?: number
+  /** Written on this device in a play that came from the director, whose next copy won't have it. */
+  own?: boolean
 }
 
 export type Play = {

@@ -146,8 +146,8 @@ export function notesText(play: Play, person: Pick<Person, 'name' | 'ids'> | 'cr
 /** Adds the note, or puts it in place of the one with the same id. */
 export function saveNote(play: Play, note: DirectorNote): Play {
   const { who, private: hidden, done, ...rest } = note
-  const n: DirectorNote = { ...rest, text: note.text.trim(), ...(who?.length && { who }), ...(hidden && { private: true }), ...(done && { done: true }) }
-  const old = play.notes ?? []
+  const old = play.notes ?? [], fresh = play.received && !old.some(x => x.id === note.id)
+  const n: DirectorNote = { ...rest, changedAt: Date.now(), ...(fresh && { own: true }), text: note.text.trim(), ...(who?.length && { who }), ...(hidden && { private: true }), ...(done && { done: true }) }
   return { ...play, ...(play.binned?.includes(n.id) && { binned: play.binned.filter(x => x !== n.id) }), notes: old.some(x => x.id === n.id) ? old.map(x => (x.id === n.id ? n : x)) : [...old, n] }
 }
 export const removeNote = (play: Play, id: string): Play => ({ ...play, notes: (play.notes ?? []).filter(n => n.id !== id), binned: [...(play.binned ?? []), id].slice(-1000) })

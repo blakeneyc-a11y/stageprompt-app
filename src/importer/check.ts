@@ -100,7 +100,7 @@ export function check(play: Play, source: Pick<Source, 'lines' | 'scanned' | 'pa
     total.set(t.at, (total.get(t.at) ?? 0) + 1)
     if (missed[j]) lost.set(t.at, (lost.get(t.at) ?? 0) + 1)
   })
-  type Gap = { page: number; text: string; words: number; speech: boolean }
+  type Gap = { at: number; page: number; text: string; words: number; speech: boolean }
   const gaps: Gap[] = []
   let open: Gap | undefined
   const labels = new Set(play.characters.flatMap(c => [c.name, ...(c.aliases ?? [])]).map(nameKey))
@@ -112,12 +112,14 @@ export function check(play: Play, source: Pick<Source, 'lines' | 'scanned' | 'pa
     if (!n && open) return
     const gone = n > 0 && (lost.get(at) ?? 0) >= n * 0.6 && !headingOf(l.text) && !isBreak(l.text) && !isEnding(l.text) && !/^\W*\d+\W*$/.test(l.text)
     if (!gone) { open = undefined; return }
-    if (!open || open.page !== l.page) gaps.push((open = { page: l.page, text: l.text, words: 0, speech: isSpeech(at) && lost.get(at) === n }))
+    if (!open || open.page !== l.page) gaps.push((open = { at, page: l.page, text: l.text, words: 0, speech: isSpeech(at) && lost.get(at) === n }))
     else if (open.text.length < 60) open.text += ` ${l.text}`
     open.words += lost.get(at)!
   })
   // One or two lost words are usually a quirk of the layout, unless they are somebody's whole line: "No."
-  const real = gaps.filter(g => g.words >= (rough ? 6 : 3) || (!rough && g.speech))
+  // The title page isn't part of the play, so what stands before the first words that match isn't missed.
+  const start = lines.findIndex((_, at) => (total.get(at) ?? 0) >= 4 && (lost.get(at) ?? 0) < total.get(at)! * 0.6)
+  const real = gaps.filter(g => g.at >= start || g.speech).filter(g => g.words >= (rough ? 6 : 3) || (!rough && g.speech))
   for (const g of real.slice(0, 12)) {
     const quote = g.text.length > 60 ? `${g.text.slice(0, 60).replace(/\s+\S*$/, '')}…` : g.text
     warnings.push(source.paged ? `Page ${g.page}: a passage may be missing (“${quote}”).` : `A passage may be missing: “${quote}”.`)

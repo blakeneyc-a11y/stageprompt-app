@@ -97,9 +97,9 @@ describe('notes', () => {
   })
   it('saves, replaces and removes', () => {
     const a = saveNote(play(), note('n', { text: ' Hello ', who: [], private: false }))
-    expect(a.notes).toEqual([note('n', { text: 'Hello' })])
+    expect(a.notes).toEqual([{ ...note('n', { text: 'Hello' }), changedAt: expect.any(Number) }])
     const b = saveNote(a, note('n', { text: 'Bye', done: true }))
-    expect(b.notes).toEqual([note('n', { text: 'Bye', done: true })])
+    expect(b.notes).toEqual([{ ...note('n', { text: 'Bye', done: true }), changedAt: expect.any(Number) }])
     expect(removeNote(b, 'n').notes).toEqual([])
   })
   it('quotes a line that is only a direction', () => expect(firstWords({ id: 'x', kind: 'line', who: ['mara'], segs: [{ k: 'dir', t: '(Laughs)' }] })).toBe('(Laughs)'))

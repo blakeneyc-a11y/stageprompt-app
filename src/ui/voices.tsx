@@ -188,7 +188,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
         ))}
       </ul>
       {keys.elevenlabs && <Btn icon="again" disabled={!!casting.busy || recording || directing} onClick={() => void casting.cast(true)}>Cast everyone again</Btn>}
-      <Ready play={staged} items={everything} includeMe={false} onBusy={setRecording} />
+      <Ready play={staged} items={everything} includeMe={false} onBusy={setRecording} note={play.me?.length ? 'Where one of your own lines cues the next, Cues only records that one as well.' : undefined} />
       {look && <LookSheet play={play} id={look} update={update} onClose={() => setLook(undefined)} />}
       {reader && <AboutSheet play={play} c={reader} onClose={() => setAbout(undefined)} />}
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
@@ -200,7 +200,8 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
 const stepPace = (p: Play, id: string, by: number): Play => {
   const to = <T extends { pace?: number }>({ pace: was = 1, ...x }: T) => {
     const pace = Math.round(Math.min(PACES.max, Math.max(PACES.min, was + by)) * 10) / 10
-    return (pace === 1 ? x : { ...x, pace }) as T
+    // 1 is kept too: it is what they chose, and has to outlast an older speed from another device.
+    return { ...x, pace } as T
   }
   return id ? { ...p, characters: p.characters.map(c => (c.id === id ? to(c) : c)) } : { ...p, narrator: to(p.narrator) }
 }

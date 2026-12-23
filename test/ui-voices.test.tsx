@@ -165,7 +165,7 @@ describe('settings', () => {
     await act(async () => { const minus = maybe(/^Slower: Mara/i)!; for (let i = 0; i < 3; i++) minus.click() })
     await see('1.2×')
     await press(/^Slower: Mara/i); await press(/^Slower: Mara/i)
-    await vi.waitFor(async () => expect(await pace('mara')).toBeUndefined())
+    await vi.waitFor(async () => expect(await pace('mara')).toBe(1))
     await press('Slower: Stage directions')
     await vi.waitFor(async () => expect((await getPlay(id))!.narrator.pace).toBe(.9))
     expect(cleanPlay(JSON.parse(JSON.stringify(await getPlay(id)))).narrator.pace).toBe(.9)

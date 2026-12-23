@@ -4,6 +4,7 @@
  */
 import { grade, type Grade } from '../core/grade'
 import { chunkSpeech, countWords, cueFor, leadIn } from '../core/practice'
+import { showWords, toTokens } from '../core/tokens'
 import { isLine, isMine, rateFor, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
 import type { Listener } from '../voice/listen'
 import { planScene, type LineAudio, type PlanItem } from '../voice/lineaudio'
@@ -321,7 +322,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
   /** Speaks the opening phrase (or the next few words, if they had some of it), then the whole line the second time. */
   async function giveLine(line: LineItem, text: string, r: number, had = '') {
     const next = Math.min(2, view.reveal + 1) as 1 | 2
-    const left = had && restOf(mark(text, had))
+    const left = had && restOf(text, had)
     const words = next === 1 ? opening(left || text) : text
     set({ reveal: next, phase: 'playing', given: { text: words, mid: !!left } })
     for (const p of clips(asWritten(line, words), true, false)) await sound(p, r)
@@ -388,7 +389,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         if (had && said) { const alone = mark(text, said); if (alone.score >= g.score) { g = alone; full = said } }
         if (g.calledForLine || (said && mark(text, said).calledForLine)) return 'line' as const
         // "What is it… line?" Keep the part they had and give them the rest.
-        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && g.score < SLIP) return { kept: full.replace(LINE_AT_END, '') }
+        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) return { kept: full.replace(LINE_AT_END, '') }
         if (!said) return 'nothing' as const
         if (turn.length === 1) return record(item, g, wasPrompted, go)
         const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), wasPrompted, go))
@@ -499,7 +500,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       set({ item: line, before: cue.at(-1), cue: false })
       // Once Next has been pressed, a check that fails is no reason to stop.
       const go = newGo(), said = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e })
-      const g = mark(text, said)
+      const g = mark(text, said), dried = driedAfter(said, text)
+      if (dried) g.calledForLine = true
       // They have pressed something since. What they said still counts.
       if (r !== run) { if (said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
       if (unclear) { set({ notice: UNCLEAR }); prompted = false; justSaid = line.id; silences = 0; continue }
@@ -507,7 +509,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       else if (++silences > 2) return walkedOff()
       if (hurry && (!said || g.calledForLine)) { prompted = false; continue }
       if (!said || g.calledForLine) {
-        await giveLine(line, text, r)
+        await giveLine(line, text, r, dried)
         skipCue = true; prompted = true; at--
         continue
       }
@@ -542,12 +544,14 @@ export function createSession(cfg: Config, deps: Deps): Session {
           go = newGo()
           const said = await hearThem(line, s.text, r)
           g = mark(s.text, said)
+          const dried = driedAfter(said, s.text)
+          if (dried) g.calledForLine = true
           if (r !== run) { if (final && said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
           if (said || unclear) silences = 0
           else if (++silences > 2) return walkedOff()
           if (unclear || (said && !g.calledForLine)) break
           prompted = true
-          await giveLine(line, s.text, r)
+          await giveLine(line, s.text, r, dried)
         }
         if (unclear) { set({ notice: UNCLEAR }); continue }
         if (final) record(line, g, prompted, go)
@@ -620,6 +624,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       set({ phase: 'paused' })
     },
     resume() {
+      // "Hear it", cut short by a call and carrying on by itself. The marks stay up.
+      if (view.phase === 'feedback' && answer) return
       set({ notice: undefined })
       if (gate) { set({ phase: 'playing' }); deps.player.resume(); openGate() } else launch(main)
     },
@@ -716,10 +722,20 @@ export function roughCut(first: string, rest: string, said: string[]): number {
   return best
 }
 const LINE_AT_END = /[\s,.?!…—-]+(line|line please|prompt)[.?!]*$/i
-/** What was still to come when they stopped. */
-function restOf(g: Grade): string {
-  const last = g.words.findLastIndex(w => w.s === 'ok' || w.s === 'close')
-  return g.words.slice(last + 1).map(w => w.t + (w.glue ? '' : ' ')).join('').trim()
+/** Half a line, then "line?": what they had of it. */
+const driedAfter = (said: string, text: string) => (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && restOf(text, said.replace(LINE_AT_END, '')) ? said.replace(LINE_AT_END, '') : undefined)
+/** What was still to come when they stopped. They stopped where the opening of the line best holds what they said: the same word may well come round again later. */
+export function restOf(text: string, had: string): string {
+  const shown = showWords(text), want = toTokens(shown), got = toTokens(showWords(had)).filter(t => !t.filler)
+  let row = new Uint16Array(got.length + 1), best = 0, end = -1
+  want.forEach((w, i) => {
+    const next = new Uint16Array(got.length + 1)
+    for (let j = 1; j <= got.length; j++) next[j] = got[j - 1].key === w.key ? row[j - 1] + 1 : Math.max(row[j], next[j - 1])
+    row = next
+    const fit = row[got.length] - .45 * (i + 1)
+    if (fit > best) { best = fit; end = Math.max(...w.at) }
+  })
+  return shown.slice(end + 1).map(w => w.t + (w.glue ? '' : ' ')).join('').trim()
 }
 /** Enough to set them going without handing over the whole thing. */
 export function opening(text: string): string {

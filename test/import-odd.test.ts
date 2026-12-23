@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { expect, test } from 'vitest'
 import { quickRead } from '../src/importer/quick'
 import { isLine } from '../src/core/types'
-import { makePdf, outline, type Row } from './import-helpers'
+import { makeDocx, makePdf, outline, par, run, type Row } from './import-helpers'
 
 const TALK: [string, string][] = [
   ['MARGARET', 'Is that you, Tom?'], ['TOM', 'It is.'], ['OLD JOE', 'And me.'], ['MARGARET', 'You brought the old man.'], ['TOM', 'He brought himself.'],
@@ -103,11 +103,51 @@ test('a silence printed as a dash is a line of its own', async () => {
 })
 
 test('sides with page numbers are a script, not a list of passages', async () => {
-  const play = await read(says + '\nMARGARET. He came all the way\nfrom the harbour\nto the house\nfrom sheer habit\nto see me.\n\nPage 2\n\n' + says)
+  const play = await read(says + '\nMARGARET. He walked up here\nfrom the harbour\nto the house\nfrom sheer habit\nto see me.\n\nPage 2\n\n' + says)
   expect(who(play)).toEqual(['Margaret', 'Old Joe', 'Tom'])
 })
 
 test('a speech with an early line that starts "by" keeps its opening', async () => {
   const play = await read(`I never told you about the boat, and\nby the time we got to the harbour it was gone,\nand the men were standing about with their hands in their pockets, and not one of\nthem would look at me. So I went home, and I put the kettle on, and I waited for you.`)
   expect(outline(play).join(' ')).toContain('I never told you about the boat')
+})
+
+test('"O.K." opening a printed line is not a character', async () => {
+  const play = await read(says + '\nTOM. I said I would come and I came, all the way from the harbour.\nO.K. That was not all of the way.\nMARGARET. You did say so.\nTOM. I walked up the hill in the rain and I am here now, so\nO.K. I am sorry.\n' + says + '\nTOM. And that is the end of it.\nO.K. Good.')
+  expect(who(play)).toEqual(['Margaret', 'Old Joe', 'Tom'])
+  expect(outline(play).filter(x => x.includes('O.K.'))).toHaveLength(3)
+})
+
+test('running heads with their page number, pasted in the middle of the talk', async () => {
+  const lines = [...TALK, ...TALK, ...TALK, ...TALK, ...TALK, ...TALK].flatMap(([w, s]) => [w, s])
+  const pasted = lines.flatMap((l, i) => i && i % 26 === 0 ? [`${i / 26 + 6} THE BOARDING HOUSE`, l] : [l])
+  expect(outline(await read(pasted.join('\n')))).toEqual(outline(await read(lines.join('\n'))))
+})
+
+test('an excerpt keeps its first speeches when a line near them starts "by"', async () => {
+  const play = await read(`MARGARET\nWho did that to the table we were given\nby your mother?\n\nTOM\nBy the time I got here it was done.\n\n${TALK.map(([w, s]) => `${w}\n${s}`).join('\n\n')}`)
+  expect(outline(play).slice(0, 2)).toEqual(['margaret: Who did that to the table we were given by your mother?', 'tom: By the time I got here it was done.'])
+})
+
+test('"more" on a line by itself is something said', async () => {
+  const play = await read(`${says}\nTOM. I am not going up that hill any\nmore.\nMARGARET. Soup?\nTOM. More?\nMARGARET. There is none.`)
+  expect(outline(play).filter(x => /more/i.test(x) && x.startsWith('tom'))).toEqual(['tom: I am not going up that hill any more.', 'tom: More?'])
+})
+
+test('two people named together in small letters', async () => {
+  const play = await read(TALK.map(([w, s]) => `${{ MARGARET: 'Margaret', TOM: 'Tom', 'OLD JOE': 'Mrs. Bell' }[w]}: ${s}`).join('\n') + '\nTom, Margaret: Enough.\nTom/Margaret: Enough.\nTom and Mrs. Bell: Quite.')
+  expect(play.scenes.flatMap(s => s.items).filter(isLine).filter(l => l.who.length === 2)).toHaveLength(3)
+  expect(play.characters).toHaveLength(3)
+})
+
+test('a Word name in two bold runs, and a line that is only a silence', async () => {
+  const body = TALK.map(([w, s]) => (w === 'OLD JOE' ? par(run('Old', 'b'), run(' '), run('Joe', 'b'), run(` ${s}`)) : par(run(w === 'TOM' ? 'Tom' : 'Margaret', 'b'), run(` ${s}`)))).join('') + par(run('Tom', 'b'), run(' …')) + par(run('Margaret', 'b'), run(' Say something.'))
+  const { play } = await quickRead({ name: 'x.docx', bytes: makeDocx(body) })
+  expect(who(play)).toEqual(['Margaret', 'Old Joe', 'Tom'])
+  expect(outline(play).slice(-2)).toEqual(['tom: {…}', 'margaret: Say something.'])
+})
+
+test('a direction that wraps just before a name is still a direction', async () => {
+  const play = await read(`${says}\n(MARGARET puts down the bowl and crosses to\nTOM. He turns away from her.\nThe rain starts again.)\nTOM. Leave it.`)
+  expect(outline(play).filter(x => x.includes('turns away'))[0]).toMatch(/^\[/)
 })

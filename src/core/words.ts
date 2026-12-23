@@ -62,7 +62,7 @@ const NEAR = `a/an and/an and/in and/n of/off our/are this/these who/whom them/h
 export const NEAR_PAIRS = new Set(NEAR)
 
 /** Interchangeable in life, but not what is written. */
-export const SWAPS = groups('yes yeah yep yup, no nope nah, till until, hi hello, thanks thankyou, father dad, mother mom, although though, everybody everyone, somebody someone, anybody anyone')
+export const SWAPS = groups('yes yeah yep yup, no nope nah, till until \'til, hi hello, thanks thankyou, father dad, mother mom, although though, everybody everyone, somebody someone, anybody anyone')
 
 /** How it is written when an accent is on the page → what a recogniser types. */
 export const CASUAL = new Map(Object.entries({

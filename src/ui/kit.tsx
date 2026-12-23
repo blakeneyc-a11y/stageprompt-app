@@ -68,7 +68,12 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   // Drawn outside the page, or it would take on the colours of whatever card its button sits in.
   return createPortal(
     <dialog ref={ref} className="sheet" aria-label={title} onCancel={e => { e.preventDefault(); onClose() }} onClose={() => { if (ref.current) onClose() }}
-      onPointerDown={e => { pressed.current = e.target === ref.current }} onClick={e => { if (pressed.current && e.target === ref.current) onClose() }}>
+      onPointerDown={e => {
+        // A tap beside the sheet while typing is only meant to put the keyboard away.
+        const at = document.activeElement, typing = at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && !['checkbox', 'radio'].includes(at.type))
+        pressed.current = e.target === ref.current && !typing
+        if (e.target === ref.current && typing) at.blur()
+      }} onClick={e => { if (pressed.current && e.target === ref.current) onClose() }}>
       <div className="sheet-in">
         <header><h2>{title}</h2><IconBtn icon="close" label="Close" onClick={onClose} /></header>
         {children}

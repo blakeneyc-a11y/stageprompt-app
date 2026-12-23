@@ -212,7 +212,7 @@ function docxLines(doc: Node): TextLine[] {
         x: (Number(n.indent?.start ?? 0) + Number(n.indent?.firstLine ?? 0)) / 20 || 0,
         italic: solid.length > 0 && solid.every(r => r.i),
         bold: solid.length > 0 && solid.every(r => r.b),
-        ...withLead(solid.map(r => ({ t: r.t, face: `${r.i}${r.b}`, italic: r.i, bold: r.b }))),
+        ...withLead(row.map(r => ({ t: r.t, face: /[\p{L}\d]/u.test(r.t) ? `${r.i}${r.b}` : '', italic: r.i, bold: r.b })).map((r, k, all) => (r.face ? r : { ...r, face: all.slice(0, k).findLast(x => x.face)?.face ?? all.find(x => x.face)?.face ?? '' })).filter(r => /[\p{L}\d]/u.test(r.t) || !r.t.trim()), silence(row.map(r => ({ t: r.t, bold: r.b })))),
         centred: n.alignment === 'center' || undefined,
         style: n.styleName ?? undefined,
       })
@@ -350,11 +350,13 @@ function usualLeading(pages: Run[][]): number | undefined {
     const ys = [...new Set(runs.map(r => Math.round(r.y)))].sort((a, b) => b - a)
     return ys.length < 10 ? [] : ys.slice(1).map((y, i) => ys[i] - y).filter(d => d > 4)
   }).sort((a, b) => a - b)
-  return drops[Math.floor(drops.length * 0.35)]
+  return drops.find(d => drops.filter(x => x >= d && x <= d + 1).length > drops.length * 0.08) ?? drops[Math.floor(drops.length * 0.35)]
 }
 
 const ITALIC = /italic|oblique|slanted|-It\b/i, BOLD = /bold|black|heavy/i
-const withLead = (runs: Parameters<typeof leadOf>[0]) => { const lead = leadOf(runs); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }) } : {} }
+/** "**Nora** …": the name is bold and all that follows it is a silence. */
+const silence = <T extends { t: string; bold?: boolean }>(row: T[]) => { const last = row.filter(r => r.t.trim()).at(-1); return last && !last.bold && /^\W*(?:…|\.{2,}|[—–?!-])\W*$/.test(last.t) ? row.slice(0, row.indexOf(last)).map(r => r.t).join('').trim() : undefined }
+const withLead = (runs: Parameters<typeof leadOf>[0], quiet?: string) => { const lead = leadOf(runs) ?? (runs.length && runs.every(r => r.bold) && quiet && quiet.length <= 40 ? quiet : undefined); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }) } : {} }
 
 type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
 
@@ -391,17 +393,18 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
     for (const c of cols.slice(1)) for (const r of c) shift.set(r, edge(c) - first)
   }
   const drops = ordered.slice(1).map((r, i) => y(ordered[i]) - y(r)).filter(d => d > 0).sort((a, b) => a - b)
-  const leading = (drops.length < 10 ? usual : undefined) ?? drops[Math.floor(drops.length * 0.35)] ?? 12
+  const own = drops[Math.floor(drops.length * 0.35)], leading = drops.length < 10 ? usual ?? own ?? 12 : Math.min(own, usual ?? own)
   return ordered.map((row, i): TextLine => {
     let text = ''
-    const cells: { x: number; t: string }[] = []
+    const cells: { x: number; t: string }[] = [], before = new Map<Run, string>()
     row.forEach((r, k) => {
       if (k) {
         const prev = row[k - 1], space = r.x - (prev.x + prev.w)
         const between = space > r.h * 1.8 ? '\t' : space > r.h * 0.12 && !text.endsWith(' ') ? ' ' : ''
         text += between
+        before.set(r, between.replace('\t', ' '))
         // After a long name the tab may leave no room at all: "ROSS" and "The king" touch, but were set apart.
-        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ ]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t)
+        const labelled = cells.length === 1 && /^[\p{Lu}\d][\p{Lu}\d.'’ ]{1,28}:?$/u.test(cells[0].t.trim()) && /^\W?\p{Lu}(?!\p{Lu}+\b)/u.test(r.t) && !/^\p{Lu}$/u.test(r.t.trim())
         if (space > r.h * 0.9 || labelled) cells.push({ x: r.x, t: r.t })
         else cells.at(-1)!.t += between + r.t
       } else cells.push({ x: r.x, t: r.t })
@@ -416,7 +419,7 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
       page, x: row[0].x - over, right: last.x + last.w - over,
       gap: drop > leading * 1.22 || drop < 0,
       italic: every(ITALIC), bold: every(BOLD),
-      ...withLead(solid.map(r => ({ t: r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) }))),
+      ...withLead(solid.map(r => ({ t: (before.get(r) ?? '') + r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) })), silence(row.map(r => ({ t: (before.get(r) ?? '') + r.t, bold: BOLD.test(r.font) })))),
       ...(cells.length > 1 && { cells: cells.map(c => ({ ...c, x: c.x - over })) }),
     }
   }).filter(l => l.text)

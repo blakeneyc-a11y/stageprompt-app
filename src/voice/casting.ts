@@ -324,15 +324,18 @@ async function eachLimit<T>(xs: T[], n: number, job: (x: T) => Promise<void>) {
 /** Runs every search it can. Throws only when none of them worked. */
 async function gather(client: Library, queries: LibraryQuery[], onDone?: () => void): Promise<ElVoice[]> {
   const found = new Map<string, ElVoice>()
-  let worked = 0, problem: unknown
+  let worked = 0, dropped = 0, problem: unknown
   const uniq = [...new Map(queries.map(q => [JSON.stringify(q), q])).values()]
   await eachLimit(uniq, 4, async q => {
     // These won't get better by asking again.
     if (problem instanceof VoiceError && ['bad-key', 'no-permission', 'needs-paid-plan'].includes(problem.kind)) return
-    try { for (const v of await client.searchLibrary(q)) if (!found.has(v.voiceId)) found.set(v.voiceId, v); worked++ } catch (e) { problem = e }
+    // Each has had its second try. With no signal to speak of, the rest would hold everybody up for a minute apiece.
+    if (dropped > 1) return
+    try { for (const v of await client.searchLibrary(q)) if (!found.has(v.voiceId)) found.set(v.voiceId, v); worked++ } catch (e) { problem = e; if (e instanceof VoiceError && e.kind === 'network') dropped++ }
     onDone?.()
   })
-  if (!worked && problem) throw problem
+  // A few answers are too thin a choice to cast a play from.
+  if (problem && (!worked || (dropped > 1 && worked < uniq.length / 2))) throw problem
   return [...found.values()]
 }
 

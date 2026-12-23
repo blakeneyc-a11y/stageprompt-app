@@ -206,7 +206,7 @@ describe('notes', () => {
     await fill('The note', 'Much slower')
     await press('Save the note')
     await until(() => listed().includes('Much slower'))
-    expect((await saved()).notes!.find(n => n.id === 'Slower')).toEqual({ ...NOTES[0], text: 'Much slower' })
+    expect((await saved()).notes!.find(n => n.id === 'Slower')).toEqual({ ...NOTES[0], text: 'Much slower', changedAt: expect.any(Number) })
     await press('Delete: Louder')
     await see('Note deleted.')
     expect(listed()).not.toContain('Louder')

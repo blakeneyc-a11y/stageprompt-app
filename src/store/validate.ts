@@ -83,12 +83,12 @@ function notes(v: unknown, cast: Set<string>, places: Set<string>): DirectorNote
     const at = (k: 'scene' | 'item') => (typeof n[k] === 'string' && places.has(n[k]) ? { [k]: n[k] } : {})
     const who = Array.isArray(n.who) ? n.who.filter((w): w is string => typeof w === 'string' && cast.has(w)) : []
     return [{ id: n.id, kind: n.kind === 'blocking' || n.kind === 'tech' ? n.kind : 'acting', text: n.text.slice(0, 5000), at: typeof n.at === 'number' && n.at >= 0 && n.at <= FAR ? n.at : 0,
-      ...at('scene'), ...at('item'), ...(who.length && { who }), ...(n.private === true && { private: true }), ...(n.done === true && { done: true }) }]
+      ...at('scene'), ...at('item'), ...(who.length && { who }), ...(n.private === true && { private: true }), ...(n.done === true && { done: true }), ...(typeof n.changedAt === 'number' && n.changedAt >= 0 && n.changedAt <= FAR && { changedAt: n.changedAt }), ...(n.own === true && { own: true }) }]
   })
 }
 
 /** Out of range or nonsense, and they talk at the ordinary speed. */
-const pace = (v: unknown) => (typeof v === 'number' && v >= PACES.min && v <= PACES.max && v !== 1 ? { pace: v } : {})
+const pace = (v: unknown) => (typeof v === 'number' && v >= PACES.min && v <= PACES.max ? { pace: v } : {})
 
 function character(v: unknown, i: number): Character {
   const where = `character ${i + 1}`, c = obj(v, where)

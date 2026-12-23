@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+import { grade } from '../src/core/grade'
+import { restOf } from '../src/stage/session'
+import { joinPieces } from '../src/voice/listen'
+
+describe('the words still to come when somebody dries', () => {
+  const line = 'I took the boat out past the point, and when the wind dropped I sat there under the blanket and the oars in the bottom knocked like somebody wanting in.'
+  it.each([
+    ['I took the boat out past the point and when the', 'wind dropped'],
+    ['I took the boat out past the point um', 'and when'],
+    ['took a boat past the point', 'and when'],
+    ['uh', 'I took'],
+  ])('after “%s” comes “%s”', (had, next) => expect(restOf(line, had).startsWith(next)).toBe(true))
+  it('isn’t fooled by a stammer printed later on', () => expect(restOf('We went down past the mill and I—I never saw him again.', 'We went down')).toMatch(/^past the mill/))
+  it('has nothing left once it’s all said', () => expect(restOf(line, line)).toBe(''))
+})
+
+describe('what recognisers do to a line', () => {
+  it.each([
+    ['Get out, you old bastard, and shut the fucking door.', 'Get out you old b****** and shut the f****** door'],
+    ['Two and a half miles.', '2 1/2 miles'], ['Two and a half miles.', '2 and 1/2 miles'],
+    ['Wait ’til Tuesday.', 'Wait until Tuesday'],
+  ])('%s heard as %s is right', (t, said) => expect(grade(t, said).score).toBe(100))
+  it('still leaves out a note about a noise', () => expect(grade('Come in.', '*door slams* Come in').score).toBe(100))
+  it.each(['We looked in the, uh, looked in the shed.', 'Father left the, um, left the keys behind.'])('%s started again from the top is nearly free', t => {
+    const w = t.replace(/[.,]/g, '')
+    expect(grade(t, `${w.split(' ').slice(0, -1).join(' ')} ${w}`).score).toBeGreaterThanOrEqual(95)
+  })
+  it('takes a corrected version of everything so far in place of the last one', () => {
+    expect(joinPieces(['I want 2', 'I want to go', 'I want to go hope', 'I want to go home now'], true)).toBe('I want to go home now')
+    expect(joinPieces(['I want to go home now.', 'I never said that.'])).toBe('I want to go home now. I never said that.')
+  })
+})

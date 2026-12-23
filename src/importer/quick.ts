@@ -83,7 +83,7 @@ const weigh = (i: RawItem) => (i.kind === 'line' ? i.segs.reduce((n, s) => n + s
 // ---------- page furniture ----------
 
 const PAGE_NUMBER = /^[\s\-–—•.|]*(?:p(?:age|g|\.)?\.?\s*)?(?:\d{1,4}|[ivxl]{2,6}|[IVXL]{2,6})(?:\s*(?:of|\/)\s*\d{1,4})?[\s\-–—•.|]*$/i
-const CONTINUED = /^\W*(?:continued|more|cont['’]?d)\W*(?:\d+\W*)?$/i
+const CONTINUED = /^\W*(?:continued|cont['’]?d)\W*(?:\d+\W*)?$|^[([]\s*more\s*[)\]]$/i
 
 /** Drops page numbers, running heads and "(CONTINUED)". */
 export function withoutFurniture(lines: TextLine[], paged: boolean): TextLine[] {
@@ -116,7 +116,7 @@ export function withoutFurniture(lines: TextLine[], paged: boolean): TextLine[] 
     // The first one is the title page's own.
     const title = l.page === lines[0].page && i < 3 && !numbered(l.text)
     const header = paged && !title && atEdge && s.length > 1 && times >= (numbered(l.text) ? Math.min(min, 2) : min) && (middle.get(s) ?? 0) < times * 0.15 && !headingOf(l.text)
-    const junk = (paged && atEdge && PAGE_NUMBER.test(l.text) && !l.bold) || CONTINUED.test(l.text) || header || !/[\p{L}\d]|^\W*(?:\.{2,}|…|\?|!)\W*$/u.test(l.text)
+    const junk = (paged && atEdge && PAGE_NUMBER.test(l.text) && !l.bold) || CONTINUED.test(l.text) || header || !/[\p{L}\d]|^\W*(?:\.{2,}|…|\?|!)\W*$|^[—–]$/u.test(l.text)
     return !junk
   })
 }
@@ -138,6 +138,15 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
     // Scenes that are only numbered begin after somebody has finished speaking. Pages turn anywhere.
     if (r.length >= 3 && even(r.map(x => x.i)) && !r.some(x => lines[x.i].bold || lines[x.i].centred) && (r.some((x, k) => k > 0 && !/[.!?…)\]”"’'—-]$/.test(lines[x.i - 1].text)) || r.filter(x => !lines[x.i].gap).length > r.length / 2)) for (const x of r) drop.add(x.i)
   }
+  // A running head stands beside its page number, on the same line or the next, and the number goes up each time.
+  const headed = new Map<string, { n: number; at: number[] }[]>()
+  lines.forEach((l, i) => {
+    const m = /^(?:(\d{1,4})\s+(\D{3,60})|(\D{3,60}?)\s+(\d{1,4}))$/.exec(l.text)
+    const add = (t: string, n: number, at: number[]) => headed.set(t.toLowerCase().trim(), [...(headed.get(t.toLowerCase().trim()) ?? []), { n, at }])
+    if (m) return add(m[2] ?? m[3], Number(m[1] ?? m[4]), [i])
+    if (/^\d{1,4}$/.test(l.text)) for (const j of [i - 1, i + 1]) if (lines[j] && !lines[j].gap && !/[.!?…,;:”"’)-]$/.test(lines[j].text) && lines[j].text.length < 60 && /\p{L}{2}/u.test(lines[j].text)) add(lines[j].text, Number(l.text), [i, j])
+  })
+  for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
   lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
   const heads: number[][] = []
@@ -145,7 +154,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
     // The title itself may stand at the top as well.
     const is = all[1] - all[0] < 12 ? all.slice(1) : all
     const beside = is.filter(i => drop.has(i - 1) || drop.has(i + 1)).length
-    if ((is.length >= 3 && beside >= is.length * 0.8) || (is.length >= 3 && even(is, 0.2) && is.length * median(is.slice(1).map((x, k) => x - is[k])) > lines.length * 0.6 && !/[.!?…,;:”"’'—-]$/.test(lines[is[0]].text) && !headBeside(lines[is[0]]) && !headAlone(lines[is[0]]) && !isBracketed(lines[is[0]].text))) heads.push(is)
+    if ((is.length >= 3 && beside >= is.length * 0.8) || (is.length >= 3 && even(is, 0.2) && is.length * median(is.slice(1).map((x, k) => x - is[k])) > lines.length * 0.6 && !/[.!?…,;:”"’'—-]$/.test(lines[is[0]].text) && !headBeside(lines[is[0]]) && !(headAlone(lines[is[0]]) && shape(lines[is[0]].text).split(' ').length < 3 && !is.some(i => /^\d|\d$/.test(lines[i].text))) && !isBracketed(lines[is[0]].text))) heads.push(is)
   }
   // One head, or one for each side of the book. More than that is a script that repeats itself.
   if (heads.length <= 2) for (const is of heads) for (const i of is) drop.add(i)
@@ -188,11 +197,12 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
   // The longest name can come so close to the words that no gap shows at all. Then its width gives it away: it fills the column.
   const celled = lines.filter(l => l.cells?.length === 2 && l.cells[0].t.length <= 30 && (columns.get(at(l.cells[1].x)) ?? 0) >= 5)
   const margin = median(celled.map(l => l.x)), column = median(celled.map(l => l.cells![1].x)), full = new Map<TextLine, string>()
+  const punctuated = celled.filter(l => /[:.]$/.test(l.cells![0].t.trim())).length > celled.length / 2
   const inMargin = lines.filter(l => l.right !== undefined && Math.abs(l.x - margin) < 2)
-  if (print && celled.length >= 8 && celled.length > inMargin.length * 0.4) {
+  if (print && !punctuated && celled.length >= 8 && celled.length > inMargin.length * 0.4) {
     const wide = (t: string) => [...t].reduce((n, c) => n + (/\p{Lu}/u.test(c) ? 1.45 : /\p{L}|\d/u.test(c) ? 1 : 0.6), 0), times = new Map<string, number>(), fits = new Map<TextLine, { t: string; off: number }[]>()
     for (const l of inMargin) {
-      if ((l.cells && (l.text.includes('\t') || celled.includes(l))) || /^[^:]{2,30}:/.test(l.text)) continue
+      if ((l.cells && (l.text.includes('\t') || celled.includes(l))) || /^[^:]{2,30}:/.test(l.text) || l.italic) continue
       const unit = (l.right! - l.x) / wide(l.text), words = l.text.split(' ')
       const could = [1, 2, 3, 4].filter(n => n < words.length).map(n => words.slice(0, n).join(' ')).map(t => ({ t, off: Math.abs(wide(t) * unit - (column - margin)) })).filter(x => x.off < (column - margin) * 0.25 && re(CAPS_NAME, '').test(x.t) || re(PLAIN_NAME, '').test(x.t) && x.off < (column - margin) * 0.25)
       for (const { t } of could) times.set(t, (times.get(t) ?? 0) + 1)
@@ -506,7 +516,7 @@ const TITLE = '(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS
 const CAPS_WORD = "(?:(?:\\p{Lu}\\.){2,}|(?:\\p{Lu}\\.)+\\p{Lu}(?![\\p{L}])|[\\p{Lu}\\d#][\\p{Lu}\\d'’\\-]*)"
 // A tab is where a column ends, so no name runs across one. "1. WITCH" is a name with a number.
 const CAPS_NAME = `(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD})(?:(?: *\\.? *[&,/+] *| +(?:and +|with +|AND +)?)(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD}|of|the|OF|THE)){0,7}`
-const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *& *| +(?:and +)?)(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,2}`
+const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *[&/+] *|, (?:and )?| +(?:and +)?)(?:${TITLE})?(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,3}`
 const ASIDE = '(?:\\s*([(\\[][^)\\]]{0,160}[)\\]]))?'
 const re = (name: string, tail: string) => new RegExp(`^(${name})(?:\\.?|,(?= \\[))${ASIDE}${tail}$`, 'u')
 const CAPS_ALONE = re(CAPS_NAME, '\\s*[:.]?(?:\\s*\\^)?')
@@ -525,7 +535,11 @@ const NOT_NAMES = new Set(('YES NO OH AH WELL NOW THEN HERE THERE GOOD FINE RIGH
   'HELLO GOODBYE GOD CHRIST JESUS DAMN PERHAPS MAYBE REALLY TRUE TIME PLACE SETTING SCENE ACT NOTE NOTES TITLE AUTHOR CREDIT PAUSE SILENCE BEAT BLACKOUT CURTAIN MUSIC SOUND LIGHTS LIGHT CUT FADE ENTER EXIT EXEUNT ' +
   'END THE A AN AND BUT SO IF I IT HE SHE THEY WE YOU THIS THAT TODAY TOMORROW YESTERDAY INTERMISSION INTERVAL CHARACTERS CAST CONTINUED MORE').split(' '))
 
-const SOFT = new Set('HE SHE I YOU WE THEY GOD CHRIST JESUS TIME AUTHOR WHO SILENCE LIGHT'.split(' '))
+/** Believed as names when they keep coming back, or when the cast list has them. */
+const SOFT = new Set('MORE FIN HE SHE I YOU WE THEY GOD CHRIST JESUS TIME AUTHOR WHO SILENCE LIGHT'.split(' '))
+/** Initials that are words first: "O.K. Let's go." */
+const NOT_INITIALS = /^(?:O K|T V|U S|U S A|U K|P S|A M|P M|D C|L A|N Y|A D|B C|I D|C D|D J|E T|P O|R I P|I O U|V I P|F B I|C I A|B B C)$/
+const initials = (k: string) => /^(?:\p{Lu} )+\p{Lu}$/u.test(k)
 /** Characters called A and B are common enough, but one letter is only believed when it keeps coming back. */
 const isLetter = (label: string) => /^\p{Lu}$/u.test(nameKey(label)) && nameKey(label) !== 'I'
 
@@ -533,9 +547,9 @@ function labelOk(label: string) {
   const k = nameKey(label)
   if (isLetter(label)) return true
   if (splitLabel(label).length > 1 && splitLabel(label).every(isLetter)) return true
-  if (/^(?:\p{Lu} )+\p{Lu}$/u.test(k) && /^(?:\p{Lu}\.){2}/u.test(label.trim() + '.')) return true
+  if (initials(k) && /^(?:\p{Lu}\.){2}/u.test(label.trim() + '.')) return !NOT_INITIALS.test(k)
   if (!k || !/\p{L}{2}|\d/u.test(k) || k.length > 60) return false
-  if ((NOT_NAMES.has(k) && !SOFT.has(k)) || headingOf(label) || isBreak(label) || isEnding(label) || isCastHeading(label) || isSettingHeading(label)) return false
+  if ((NOT_NAMES.has(k) && !SOFT.has(k)) || headingOf(label) || isBreak(label) || (isEnding(label) && k !== 'FIN') || isCastHeading(label) || isSettingHeading(label)) return false
   return !/^(?:CUT|FADE|DISSOLVE|SMASH|MATCH) (?:TO|IN|OUT)\b/.test(k)
 }
 
@@ -576,10 +590,20 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   lines.forEach((l, i) => {
     if (front.lines.has(i)) return
     const a = headAlone(l), next = lines[i + 1]
-    if (a && next && !headingOf(next.text) && !(i < 12 && lines.slice(i + 1, i + 5).some(x => BY.test(x.text) && x.text.length < 70)) && !(front.lines.size && i < Math.min(...front.lines))) above.set(i, a)
+    if (a && next && !headingOf(next.text) && !(i < 12 && lines.slice(i + 1, i + 5).some(x => byline(x.text))) && !(front.lines.size && i < Math.min(...front.lines))) above.set(i, a)
     if (a) return
     const b = headBeside(l)
     if (b) beside.set(i, b)
+  })
+  // A direction that wraps just before a name: "(She crosses to / OWEN. He turns away." Nobody speaks inside a bracket or in the directions' own slant.
+  const slanted = [...beside.keys()].filter(i => lines[i].italic).length > beside.size * 0.3
+  const stops = new Map([...beside].map(([i, h]) => [i, lines[i].text.slice(h.label.length).trimStart()[0]])), colons = [...stops.values()].filter(c => c === ':').length > beside.size * 0.8
+  let open = 0
+  lines.forEach((l, i) => {
+    if (l.gap && open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
+    if (beside.has(i) && !l.lead && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
+    if (beside.has(i) && open > 0) open = 0
+    open = Math.max(0, open + (l.text.match(/[([]/g)?.length ?? 0) - (l.text.match(/[)\]]/g)?.length ?? 0))
   })
   const tally = (heads: Map<number, Head>) => {
     const n = new Map<string, number>()
@@ -593,7 +617,11 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   const lettered = (h: Head) => splitLabel(h.label).filter(isLetter).every(p => listed.exact(p) !== undefined || (often && letters.get(nameKey(p))! >= 2))
   for (const heads of [above, beside]) for (const [i, h] of heads) if (!lettered(h)) heads.delete(i)
 
-  for (const heads of [above, beside]) { const n = tally(heads); for (const [i, h] of heads) if (splitLabel(h.label).some(p => SOFT.has(nameKey(p)) && n.get(nameKey(p))! < 4 && listed.exact(p) === undefined)) heads.delete(i) }
+  for (const heads of [above, beside]) {
+    const n = tally(heads)
+    const doubtful = (p: string) => { const k = nameKey(p); return listed.exact(p) === undefined && (initials(k) ? n.get(k)! < 3 : SOFT.has(k) && (n.get(k)! < 4 || k === 'SILENCE' || (k === 'MORE' && heads === above))) }
+    for (const [i, h] of heads) if (splitLabel(h.label).some(doubtful)) heads.delete(i)
+  }
 
   // "Yes. I know." and "Jack. I know." have the same shape: names come back again and again,
   // and open a good share of all the paragraphs.
@@ -775,7 +803,7 @@ const dotted = (key: string, lines: TextLine[]) => lines.some(l => l.text.starts
 function monologue(source: Source): QuickItems | undefined {
   let kept = source.paged ? withoutFurniture(source.lines.map(tidyLine), true) : withoutFurniture(withoutPastedPages(source.lines.map(tidyLine)), false)
   // "THE LAMP / by Joan Teller" is not the first thing said.
-  const by = kept.slice(0, 12).findIndex((l, i) => i < 5 && BY.test(l.text) && l.text.length < 70 && /\bby(?:[\s:]+\p{Lu}|\s*:?$)/iu.test(l.text) && /\b[Bb][Yy](?:[\s:]+\p{Lu}|\s*:?$)/u.test(l.text) && kept.slice(0, i).every(x => x.text.length < 60 && !/[.,;]$/.test(x.text))), front = findTitle(kept.slice(0, by + 1), true)
+  const by = kept.slice(0, 12).findIndex((l, i) => i < 5 && byline(l.text) && kept.slice(0, i).every(x => x.text.length < 60 && !/[.,;]$/.test(x.text))), front = findTitle(kept.slice(0, by + 1), true)
   if (by >= 0) kept = kept.slice(by + 1)
   // One person, named once: "ELSIE. You'll have to forgive the smell."
   const heads = kept.slice(0, 12).flatMap(l => { const h = headBeside(l); return h && h.label === h.label.toUpperCase() && !isLetter(h.label) ? [{ l, h }] : [] }), only = heads.length === 1 ? heads[0] : undefined
@@ -1012,13 +1040,14 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     const open: boolean = !!para && unclosed(para.text)
     const breaks = !para || CUE.test(l.text) || (!wrapped && !open) || (!open && (
       (indent !== para.indent && (indents || hangs) && !(l.italic && para.italic && !l.gap) && !(turn && indent !== 'other' && para.indent !== 'other')) || (italics && !!l.italic !== para.italic && para.indent !== 'speech' ) || (italics && !!l.italic !== para.italic && (l.gap || stopsShort(lines[i - 1], l)))
+      || (italics && !!l.italic !== para.italic && /[.!?…—–)”"’'-]$/.test(para.text) && /^\W*\p{Lu}/u.test(l.text))
       || (/^[([]/.test(l.text) && (/[.!?…)\]”"]$/.test(para!.text) || (roomFor(lines[i - 1], l) && standsAlone(l.text, [])))) || isBracketed(para!.text)
       || (!sureIndents && !l.gap && stopsShort(lines[i - 1], l) && looksLikeDirection(l.text, [...capsNames, ...letterNames]))
       || (l.gap && !(turn && !/[.!?:…—”"')\]]$/.test(para.text)))))
     // An aside on its own line inside a speech, as screenplays print it.
     if (breaks) {
       flush()
-      para = { text: l.text, page: l.page, i, indent, italic: !!l.italic, gap: l.gap, soft: stopsShort(lines[i - 1], l), style: l.style }
+      para = { text: l.text, page: l.page, i, indent, italic: !!l.italic, gap: l.gap, soft: kind === 'docx' || stopsShort(lines[i - 1], l), style: l.style }
     } else para!.text = joinPrint(para!.text, l.text, words, para!.indent === 'speech' && !unclosed(para!.text) && newVerseLine(lines[i - 1], l, para!.text))
   }
   flush()
@@ -1142,6 +1171,8 @@ function joinPrint(a: string, b: string, v: Vocabulary, verse: boolean): string 
 
 // ---------- title ----------
 
+/** "by Ann Lee", not "by the time we got there" or "by Tuesday, I hope." */
+const byline = (t: string) => BY.test(t) && t.length < 70 && /\b[Bb][Yy](?:[\s:]+\p{Lu}[^!?]*[^.!?,;]|\s*:?)$/u.test(t)
 const BY = /^(?:(?:a|an)\s+(?:\w+\s+){0,3}(?:play|comedy|tragedy|drama|farce|musical)\s+)?(?:(?:written|adapted|music|words|book|lyrics|libretto|story|script)(?:,|\s+|\s*&\s*|\s+and\s+))*by\b/i
 
 function findTitle(front: TextLine[], tidyPrint: boolean): { title?: string; author?: string } {

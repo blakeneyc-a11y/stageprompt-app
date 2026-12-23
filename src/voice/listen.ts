@@ -441,6 +441,9 @@ export function joinPieces(pieces: string[], cumulative = false): string {
     if (!p) continue
     const prev = out.length ? norm(out[out.length - 1]) : ''
     const long = prev.split(' ').length >= 3
+    // Everything so far again, with a word or two put right since.
+    const was = prev.split(' '), now = p.split(' '), same = was.filter((w, i) => now[i] === w).length
+    if (cumulative && was.length >= 3 && now.length >= was.length && same >= was.length * .6) { out[out.length - 1] = piece; continue }
     if (prev && (long || cumulative) && (p === prev || p.startsWith(prev + ' '))) out[out.length - 1] = piece
     else out.push(piece)
   }

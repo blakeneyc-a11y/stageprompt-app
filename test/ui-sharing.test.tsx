@@ -31,7 +31,7 @@ it('uncast play with a key: the share sheet says the voices are missing', async 
 })
 it.each(['eleven_v4', 'eleven_v4_turbo'] as const)('new phone, %s, no key: hears the recordings', async model => {
   fakeEleven(); setKeys({ elevenlabs: 'k' }); setSettings({ voiceModel: model })
-  await db.savePlay(voiced()); await open('/play/p1/cast'); await press('Record them now'); await see(/costs nothing more|only listening|Only listening/)
+  await db.savePlay(voiced()); await open('/play/p1/cast'); await press('Record them now'); await see(/costs nothing more|other voices are all saved/)
   const { keysFor } = await import('../src/voice/lineaudio'), { settingsFor } = await import('../src/store/settings')
   const p = (await db.getPlay('p1'))!, f = await exportPlay('p1', { withAudio: true, keys: keysFor(p, settingsFor(p)) })
   await wipe(); setSettings({}); expect(f.blob.size).toBeGreaterThan(500)

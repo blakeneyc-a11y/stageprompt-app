@@ -35,7 +35,10 @@ type Mark = { s: WordMark['s']; cost: number }
 const LINE_CALL = /^(sorry )?(um+ |uh+ )?(line|line please|line line|prompt|prompt please|whats (my|the) line|whats my next line)$/
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim()
 /** Notes a recogniser adds, such as "(laughs)" or "[door slams]". */
-const stripNotes = (s: string) => s.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, ' ')
+const stripNotes = (s: string) => s.replace(/\[[^\]]*\]|\([^)]*\)|(?<![\p{L}*])\*[^*]+\*(?![\p{L}*])/gu, ' ')
+  .replace(/(\d)\s+(?:and\s+)?1\/2(?!\d)/g, '$1½').replace(/(\d)\s+(?:and\s+)?1\/4(?!\d)/g, '$1¼').replace(/(\d)\s+(?:and\s+)?3\/4(?!\d)/g, '$1¾').replace(/(?<![\d/])1\/2(?![\d/])/g, '½')
+/** "f***" is how some recognisers write what they'd rather not. It counts as the word in the script it could be. */
+const unmask = (heard: string, words: string[]) => heard.replace(/(?<![\p{L}*])\p{L}\*{2,}\p{L}*/gu, m => words.find(w => w.length === m.length && w[0].toLowerCase() === m[0].toLowerCase()) ?? m)
 
 const PREFIX = /^(un|in|im|ir|il|dis|non|mis|de|re)/
 const opposed = (a: string, b: string) => {
@@ -90,7 +93,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
   const sense = opts.strict === 'sense'
   const shown = showWords(expected)
   const said = heard.replace(/\s+/g, ' ').trim()
-  const heardShown = showWords(stripNotes(heard))
+  const heardShown = showWords(stripNotes(unmask(heard, expected.match(/[\p{L}'’]+/gu) ?? [])))
   const { given, test } = nameTest(opts.names ?? [], shown)
   const E = toTokens(shown, test), H = toTokens(heardShown)
   const n = E.length, m = H.length
@@ -121,6 +124,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     if (e.num && h.num && e.num.replace(/\D/g, '') === h.num.replace(/\D/g, '') && !/\ds$/.test(e.num + h.num)) return h.digits || e.digits ? ok : { s: 'wrong', cost: we }
     if (e.raw + 'g' === h.raw && /[aeiouy].*in$/.test(e.raw) || h.raw + 'g' === e.raw && /[aeiouy].*in$/.test(h.raw)) return ok
     if (SHORT[h.raw]?.includes(e.raw)) return ok
+    if (h.raw === 'until' && /^'?till?$/.test(e.raw)) return ok
     const eCas = CASUAL.get(e.raw), hCas = CASUAL.get(h.raw)
     if (eCas && (eCas === h.raw || eCas === hCas)) return ok
     if (hCas && hCas === e.raw) return close(small(.2, 0))
@@ -282,7 +286,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
   }
 
   // ---- extras, and restarts among them ----
-  const extras: Extra[] = []
+  const extras: Extra[] = [], added = before.filter(b => b >= 0).length
   let extraCost = 0, reversed = 0, slip = false
   for (let s = 0; s < m; s++) {
     if (before[s] < 0) continue
@@ -300,6 +304,8 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
       for (let k = s; k < e; k++) { ahead &&= H[k + p]?.key === H[k].key; behind &&= H[k - p]?.key === H[k].key }
       whole = ahead || behind
     }
+    // Back to the start of a line with an "um" in it: the second go lands in two places, but each word is one they had said before.
+    if (!whole && added > run.L) whole = Array.from({ length: run.L }, (_, k) => s + k).every(k => H[k + added]?.key === H[k].key || H[k - added]?.key === H[k].key)
     const part = !whole && Math.max(back, fwd) >= Math.min(2, run.L - 1) && Math.max(back, fwd) > 0 && run.L > 1
     let cost = 0
     for (let k = s; k < e; k++) {

@@ -1,6 +1,6 @@
 /** Choosing how to rehearse a section. */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { asStaged, myLines, pickCues, sceneStats, status } from '../core/practice'
+import { asStaged, cueFor, myLines, pickCues, sceneStats, status } from '../core/practice'
 import type { Help, LineItem, LineProgress, Mode, Play, Scene } from '../core/types'
 import { isLine, isMine, spoken } from '../core/types'
 import { audioKeys, onClipSaved } from '../store/db'
@@ -110,6 +110,9 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
   const others = [...new Set(scene.items.filter(isLine).flatMap(l => l.who))].filter(w => !play.me?.includes(w)).map(w => play.characters.find(c => c.id === w)).filter(c => !!c)
   const found = findPlace(play, scene, sectionKey(scene, m.mode))
   const begin = (from?: Found) => void start(plan(play, scene, m.mode, how, data.progress, from))
+  // In Cues and Build whatever comes before my line is spoken, even if it's mine too. In a run that goes only for a line that opens the section.
+  const opens = scene.items.find(i => isLine(i) && spoken(i)), cued = m.mode === 'cues' || m.mode === 'build' ? mine : m.mode === 'run' ? mine.filter(l => l === opens) : []
+  const cues = cued.flatMap(l => cueFor(scene, l.id, play.me, play).filter(isLine).slice(m.mode === 'run' ? -1 : 0))
   const icon = m.mode === 'listen' ? 'play' : 'mic', busy = finding ? 'Finding voices…' : wait ? 'Waiting for the microphone…' : ''
   const mute = m.mode === 'listen' && silent(scene, settings.readDirections)
   const move = (d: number) => { const s = play.scenes[n + d]; if (s) go(playPath(id, `scene/${encodeURIComponent(s.id)}`), true) }
@@ -148,7 +151,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
       {mute && <p className="muted">{MUTE}</p>}
       {sheet}
       <ActorNotes play={play} ids={play.me ?? []} sceneId={sceneId} />
-      <Ready play={play} items={scene.items} includeMe={m.mode === 'listen' && !how.gap} />
+      <Ready play={play} items={scene.items} cues={cues} includeMe={m.mode === 'listen' && !how.gap} />
       {reading && <div className="reader" ref={script}>{scene.items.map(i => <p key={i.id} className={isLine(i) ? (isMine(i, play.me) ? 'mine' : '') : 'd'}>{isLine(i) && <b>{i.who.map(w => play.characters.find(c => c.id === w)?.name).join(' & ')}</b>}<ItemText item={i} /></p>)}</div>}
     </div>
   )
@@ -159,7 +162,7 @@ export const silent = (scene: Scene, directions: boolean) => !directions && !sce
 export const MUTE = 'Nobody speaks in this one. Turn on “Read the stage directions” to hear it.'
 
 /** What the voices for this will cost, and a way to get them all in before going somewhere without signal. */
-export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play; items: Scene['items']; includeMe: boolean; onChange?: () => void; onBusy?: (yes: boolean) => void }) {
+export function Ready({ play, items, includeMe, cues, note, onChange, onBusy }: { play: Play; items: Scene['items']; includeMe: boolean; /** Lines spoken as cues whoever says them. */ cues?: Scene['items']; /** Something to add once it's all recorded. */ note?: string; onChange?: () => void; onBusy?: (yes: boolean) => void }) {
   const settings = useSettingsFor(play), keys = useKeys()
   const [have, setHave] = useState<Set<string>>()
   const [going, setGoing] = useState<BuyProgress>()
@@ -167,7 +170,7 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
   const [ctl, setCtl] = useState<AbortController>()
   useWakeLock(!!going)
   const finding = useBeingCast(play.id), directing = useBeingDirected(play.id)
-  const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe]), which = useMemo(() => plan.map(p => p.key).join('\n'), [plan])
+  const plan = useMemo(() => [...planScene(items, play, settings, { includeMe }), ...(cues ? planScene(cues, play, settings, { includeMe: true }) : [])], [items, cues, play, settings, includeMe]), which = useMemo(() => plan.map(p => p.key).join('\n'), [plan])
   // Credits shouldn't go on being spent with no Stop button in sight, nor on a voice that has just been changed.
   useEffect(() => () => ctl?.abort(), [ctl, which])
   useEffect(() => { audioKeys().then(setHave, () => setHave(new Set())) }, [going === undefined])
@@ -193,7 +196,7 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
     <div className="readybox">
       {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
         : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn disabled={finding || directing} onClick={() => void make()}>{finding ? 'Finding voices…' : 'Record them now'}</Btn></>
-        : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && !typingNow() && pickEngine(settings, !deaf()) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}</p>}
+        : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && !typingNow() && pickEngine(settings, !deaf()) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : note ? 'The other voices are all saved on this device.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}{note && ` ${note}`}</p>}
       {said && <Note kind="warn">{said}</Note>}
     </div>
   )

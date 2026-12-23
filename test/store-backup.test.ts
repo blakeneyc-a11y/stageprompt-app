@@ -240,8 +240,8 @@ describe('nothing worked for or paid for is lost when two copies meet', () => {
   })
   it('takes the newer speed between someone’s own devices, back to normal included, but not the director’s', () => {
     const mine = play(), theirs = { ...play(), updatedAt: play().updatedAt + 9 }
-    mine.characters[0].pace = 1.3
-    expect(mergePlays(mine, theirs).characters[0].pace).toBeUndefined()
+    mine.characters[0].pace = 1.3; theirs.characters[0].pace = 1
+    expect(mergePlays(mine, theirs).characters[0].pace).toBe(1)
     expect(mergePlays(mine, theirs, true).characters[0].pace).toBe(1.3)
   })
 })
