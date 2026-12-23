@@ -246,3 +246,25 @@ it('gives the last line when asked, even while what was said is being checked', 
   expect(h.spokenAloud).toEqual([expect.stringMatching(/^The boat/)])
   h.s.stop()
 })
+
+it('goes by the words that were showing when a typed line was finished', async () => {
+  const line = L('ned', 'The boat is ready.'), helps: string[] = []
+  const h = hands([line], { help: 'hidden', onAttempt: (_, a) => { helps.push(a.help) } }, { listener: undefined })
+  h.s.start(); await tick()
+  h.s.setHelp('full'); h.s.typed('The boat is ready'); await tick()
+  expect(helps).toEqual(['full'])
+})
+it('goes on past a line when Next was pressed and the check then fails, or they had asked for it', async () => {
+  const items = [L('ned', 'The boat is ready.'), L('ned', 'Then we should go.')], scene = { id: 's', title: 'T', items }
+  let no!: (e: Error) => void, starts = 0
+  const h = hands(items, { mode: 'cues', help: 'hidden', lines: items.map(line => ({ scene, line })) }, { listener: { start: o => new Promise((_, bad) => { starts++; no = bad; if (starts === 1) o.onSpoken?.(1) }), finish() {}, cancel() {} } })
+  h.s.start(); await tick()
+  h.s.next(); no(new Error('offline')); await tick(); await h.end()
+  expect([h.s.view().at, h.phase()]).toEqual([1, 'yours'])
+  h.s.stop()
+  const g = hands(items, { mode: 'cues', help: 'hidden', lines: items.map(line => ({ scene, line })) })
+  g.s.start(); await tick()
+  const late = await g.stopTalking(); g.s.next(); await late.marks('line'); await g.end()
+  expect(g.s.view()).toMatchObject({ at: 1, reveal: 0 })
+  g.s.stop()
+})

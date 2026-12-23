@@ -140,11 +140,16 @@ export type Play = {
   /** Ids of notes deleted here, so a file from another device doesn't bring them back. */
   binned?: string[]
   /** What the voices that came with it were made with, which is how they are found again. */
-  madeWith?: Pick<Settings, 'voiceModel' | 'acting'>
+  madeWith?: Sound & { /** This device's own choice at the time. Once that changes, theirs is what counts. */ when?: Sound }
+  /** It came as a copy for the cast, so the next copy's script replaces this one. */
+  received?: boolean
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }
   createdAt: number
   updatedAt: number
 }
+
+/** What decides which recording of a line is the right one. */
+export type Sound = Pick<Settings, 'voiceModel' | 'acting'>
 
 export type Attempt = { at: number; mode: Mode; score: number; said: string; help: Help; prompted: boolean }
 export type LineProgress = { lineId: string; attempts: Attempt[]; /** 0 new … 5 solid */ box: number; due: number }

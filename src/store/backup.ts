@@ -3,7 +3,7 @@ import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from '
 import { recordAttempt, relearn, reworded } from '../core/practice'
 import { isLine, spoken, type Attempt, type CastVoice, type Character, type DirectorNote, type Item, type LineProgress, type Play } from '../core/types'
 import { audioKeys, getStoredAudio, getPlay, getProgress, putAudio, savePlay, saveProgress } from './db'
-import { getKeys, setSettings, settingsFor } from './settings'
+import { getKeys, getSettings, setSettings, settingsFor } from './settings'
 import { cleanFile, PlayFileError, type PlayFile } from './validate'
 
 const MAX_JSON = 40e6, MAX_ZIP = 600e6, MAX_SOUND = 50e6
@@ -27,7 +27,7 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
   // Built from the same whitelist that guards imports, so nothing private can ride along.
   const file: PlayFile = cleanFile({
     format: 'offbook-play', version: 1,
-    ...(forCast ? { play: { ...play, me: undefined, view: undefined, binned: undefined, notes: play.notes?.filter(n => !n.private && !n.done) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
+    ...(forCast ? { play: { ...play, me: undefined, view: undefined, binned: undefined, received: undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done) }, madeWith: { voiceModel, acting, readDirections } } : { play, progress: [...(await getProgress(playId)).values()] }),
   })
   const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}`, json = JSON.stringify(file)
   if (!withAudio && !forCast) return { name: `${name}.play.json`, blob: new Blob([json], { type: 'application/json' }) }
@@ -140,10 +140,10 @@ const keepActing = (other?: Play) => {
 const keepPace = (mine?: { pace?: number }, theirs?: { pace?: number }) => known('pace', mine?.pace ?? theirs?.pace)
 const keepLook = (mine?: Character, theirs?: Character) => known('look', mine?.look ?? theirs?.look)
 
-/** The more recently edited script wins, or the director's when it is the copy made for the cast; a voice chosen by hand on either side is kept.
+/** The more recently edited script wins, or the director's when this one came from the director too; a voice chosen by hand on either side is kept.
  * Otherwise this device's voices stay, since their audio is already here. */
 export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play {
-  const base = fromDirector || theirs.updatedAt >= mine.updatedAt ? theirs : mine, other = base === mine ? theirs : mine
+  const base = (fromDirector && mine.received) || theirs.updatedAt >= mine.updatedAt ? theirs : mine, other = base === mine ? theirs : mine
   // Between someone's own devices the newer speed stands. The director's choice doesn't replace theirs.
   const speed = <T extends { pace?: number }>(b: T, m?: T) => ({ pace: undefined, ...(fromDirector ? keepPace(m, b) : known('pace', b.pace)) })
   const gone = [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])]
@@ -158,7 +158,8 @@ export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play
     narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice), ...speed(base.narrator, mine.narrator) },
     ...(me && { me }),
     view: mine.view,
-    ...known('madeWith', theirs.madeWith ?? mine.madeWith),
+    // Whoever made the play here has recordings of their own to go on using.
+    madeWith: undefined, ...known('madeWith', fromDirector && mine.received ? theirs.madeWith : mine.madeWith), received: undefined, ...known('received', mine.received),
     ...(gone.length && { binned: gone }),
     notes: fromDirector ? notesFromDirector(mine, theirs) : joinNotes(base.notes, other.notes, gone),
     createdAt: Math.min(mine.createdAt, theirs.createdAt),
@@ -212,11 +213,14 @@ export async function importFile(file: Blob, { onProgress, onWarning }: ImportOp
   const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b
   if (!zipped && file.size > MAX_JSON) throw new PlayFileError(TOO_BIG)
   const { file: data, sounds } = zipped ? readZip(bytes) : { file: cleanFile(parse(bytes)), sounds: [] }
-  if (data.madeWith) data.play.madeWith = { voiceModel: data.madeWith.voiceModel, acting: data.madeWith.acting }
+  if (data.madeWith) {
+    const { voiceModel, acting } = getSettings()
+    Object.assign(data.play, { received: true, madeWith: { voiceModel: data.madeWith.voiceModel, acting: data.madeWith.acting, when: { voiceModel, acting } } })
+  }
 
   const adopt = data.madeWith && !getKeys().elevenlabs ? data.madeWith : undefined
   const mine = await getPlay(data.play.id)
-  const play = !mine ? data.play : adopt ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith)
+  const play = !mine ? data.play : adopt && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith)
   const progress = await getProgress(play.id)
   await savePlay(play)
   // Marks earned on other words don't count for these: neither this device's, nor the file's.

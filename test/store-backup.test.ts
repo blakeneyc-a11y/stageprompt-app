@@ -247,10 +247,26 @@ describe('changes on both sides', () => {
   const note = (id: string, text = id) => ({ id, kind: 'acting' as const, text, at: 1 })
   it('takes the director’s new words even when this copy was touched later, and keeps the part', async () => {
     setKeys({ elevenlabs: 'k' })
-    await savePlay({ ...play({ me: ['c2'] }), updatedAt: 9999 })
+    await importFile(file(cast(play())))
+    await savePlay({ ...(await getPlay('p1'))!, me: ['c2'], updatedAt: 9999 })
     const p = await importFile(file(cast({ ...says('Quite different now.'), updatedAt: 50 })))
     expect(p.me).toEqual(['c2'])
     expect(JSON.stringify(p.scenes)).toContain('Quite different now.')
+  })
+  it('leaves newer work alone when whoever made the cast’s copy opens it again', async () => {
+    setKeys({ elevenlabs: 'k' })
+    await savePlay({ ...says('Changed since.'), updatedAt: 9999 })
+    const p = await importFile(file(cast({ ...play(), updatedAt: 50 })))
+    expect(JSON.stringify(p.scenes)).toContain('Changed since.')
+    expect(p.madeWith).toBeUndefined()
+  })
+  it('goes back to the voices a play came with when a changed setting is changed back', async () => {
+    setKeys({ elevenlabs: 'k' })
+    await importFile(file({ ...cast(play()), madeWith: { voiceModel: 'eleven_v4_turbo', acting: 'plain', readDirections: false } }))
+    const now = async () => { const s = settingsFor((await getPlay('p1'))!); return [s.voiceModel, s.acting] }
+    expect(await now()).toEqual(['eleven_v4_turbo', 'plain'])
+    setSettings({ acting: 'big' }); expect(await now()).toEqual(['eleven_v4', 'big'])
+    setSettings({ acting: 'acted' }); expect(await now()).toEqual(['eleven_v4_turbo', 'plain'])
   })
   it('doesn’t call a line solid once its words have changed', async () => {
     await savePlay({ ...says('The old words of it.'), updatedAt: 1 })

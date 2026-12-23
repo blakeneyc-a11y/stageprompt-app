@@ -11,8 +11,10 @@ const keep = async page => {
   for (const a of need) if (!(await cache.match(a))) missing.push(a)
   await cache.addAll(missing)
   await cache.put('/', page)
-  // The version before is left for a tab that still has it open. Anything older goes.
-  for (const r of await cache.keys()) { const p = new URL(r.url).pathname; if (p.startsWith('/assets/') && !need.has(p) && !old.has(p)) await cache.delete(r) }
+  // The version before is left for a tab that still has it open. The one before that goes. Fonts and the like are shared, so they stay.
+  const older = parts(await (await cache.match('/before'))?.text() || '')
+  for (const a of older) if (!need.has(a) && !old.has(a)) await cache.delete(a)
+  if (was) await cache.put('/before', new Response(was))
 }
 // The first visit is enough to work without signal. If this fails the browser tries again another time, and the worker before carries on.
 addEventListener('install', e => e.waitUntil((async () => {

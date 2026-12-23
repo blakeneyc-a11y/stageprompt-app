@@ -51,8 +51,13 @@ export function setKeys(change: Partial<Keys>): boolean {
   return saved
 }
 
-/** The settings for one play: one that came with its voices goes on using them, whatever the others use. */
-export const settingsFor = (play: Pick<Play, 'madeWith'>, s = getSettings()): Settings => (play.madeWith ? { ...s, ...play.madeWith } : s)
+/** The settings for one play. One that came with its voices goes on using them until this device's own choice of sound is changed, and again if it's changed back.
+ * Without a key those voices are the only ones there are. */
+export function settingsFor(play: Pick<Play, 'madeWith'>, s = getSettings()): Settings {
+  const m = play.madeWith
+  if (!m || (getKeys().elevenlabs && m.when && (m.when.voiceModel !== s.voiceModel || m.when.acting !== s.acting))) return s
+  return { ...s, voiceModel: m.voiceModel, acting: m.acting }
+}
 
 /** For useSyncExternalStore(subscribe, getSettings) and (subscribe, getKeys). */
 export function subscribe(f: () => void): () => void {

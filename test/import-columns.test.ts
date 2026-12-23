@@ -4,18 +4,19 @@ import { quickRead } from '../src/importer/quick'
 import { lines, makeDocx, makePdf, outline, par, run, said, who } from './import-helpers'
 
 /** Two columns to a page, the way a printed magazine or an acting edition may set a play. */
-async function twoColumns(rows: { in: number; t: string; up?: number }[]): Promise<Uint8Array> {
+async function twoColumns(rows: { in: number; t: string; up?: number }[], number = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.TimesRoman)
   for (let i = 0; i < rows.length;) {
     const page = doc.addPage([612, 792])
     for (const left of [54, 324]) for (let y = 730; y > 60 && i < rows.length; i++) { y -= 13 + (rows[i].up ?? 0); page.drawText(rows[i].t, { x: left + rows[i].in, y, size: 10, font }) }
+    if (number) page.drawText(String(doc.getPageCount()), { x: 303, y: 30, size: 9, font })
   }
   return doc.save()
 }
 const WORDS = 'the lamp was lit before we came and nobody would say who had been there all that long night'.split(' ')
 
 describe('two columns', () => {
-  for (const style of ['above', 'beside'] as const) test(`every speech is kept, with names ${style}`, async () => {
+  for (const style of ['above', 'beside'] as const) for (const numbered of [false, true]) test(`every speech is kept, with names ${style}${numbered ? ' and page numbers' : ''}`, async () => {
     const rows: { in: number; t: string; up?: number }[] = [], want: string[] = []
     for (let n = 0; n < 60; n++) {
       const name = n % 2 ? 'ORLA' : 'VANE', a = `Number ${n} is mine, ${WORDS.slice(n % 9, n % 9 + 6).join(' ')}`, b = `${WORDS.slice(n % 7, n % 7 + 7).join(' ')}.`
@@ -23,7 +24,7 @@ describe('two columns', () => {
       else rows.push({ in: 0, t: `${name}. ${a}`, up: 6 }, { in: 12, t: b })
       want.push(`${name.toLowerCase()}: ${a} ${b}`)
     }
-    const { play } = await quickRead({ name: 'c.pdf', bytes: await twoColumns(rows) })
+    const { play } = await quickRead({ name: 'c.pdf', bytes: await twoColumns(rows, numbered) })
     expect(outline(play)).toEqual(want)
   })
 })

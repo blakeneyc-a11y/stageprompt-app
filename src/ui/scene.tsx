@@ -153,7 +153,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
 }
 
 /** What the voices for this will cost, and a way to get them all in before going somewhere without signal. */
-export function Ready({ play, items, includeMe, onChange }: { play: Play; items: Scene['items']; includeMe: boolean; onChange?: () => void }) {
+export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play; items: Scene['items']; includeMe: boolean; onChange?: () => void; onBusy?: (yes: boolean) => void }) {
   const settings = useSettingsFor(play), keys = useKeys()
   const [have, setHave] = useState<Set<string>>()
   const [going, setGoing] = useState<BuyProgress>()
@@ -169,9 +169,9 @@ export function Ready({ play, items, includeMe, onChange }: { play: Play; items:
   const e = estimate(plan, have)
   const make = async () => {
     const kit = voiceKit(); if (!kit) return
-    const c = new AbortController(); setCtl(c); setSaid('')
+    const c = new AbortController(); setCtl(c); setSaid(''); onBusy?.(true)
     const r = await kit.audio.buyAll(plan, setGoing, c.signal)
-    setGoing(undefined); setCtl(undefined); onChange?.()
+    setGoing(undefined); setCtl(undefined); onBusy?.(false); onChange?.()
     setSaid(r.stopped ? r.stopped.message : r.failed.length ? `${plural(r.failed.length, 'line')} couldn’t be made. ${r.failed[0].error.message}` : '')
   }
   return (

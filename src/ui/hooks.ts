@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { LineProgress, Play } from '../core/types'
 import { relearn, reworded } from '../core/practice'
-import { getPlay, getProgress, listPlays, savePlay, saveProgress, audioKeys, getAudio, putAudio } from '../store/db'
+import { getPlay, getProgress, savePlay, saveProgress, audioKeys, getAudio, putAudio } from '../store/db'
 import { getKeys, getSettings, settingsFor, subscribe } from '../store/settings'
 import { createClient, VoiceError } from '../voice/elevenlabs'
 import { createLineAudio, once, type LineAudio } from '../voice/lineaudio'
 
 export const useSettings = () => useSyncExternalStore(subscribe, getSettings)
-export const useSettingsFor = (play: Pick<Play, 'madeWith'>) => { const s = useSettings(), m = play.madeWith; return useMemo(() => settingsFor({ madeWith: m }, s), [s, m]) }
+export const useSettingsFor = (play: Pick<Play, 'madeWith'>) => { const s = useSettings(), k = useKeys(), m = play.madeWith; return useMemo(() => settingsFor({ madeWith: m }, s), [s, k, m]) }
 export const useKeys = () => useSyncExternalStore(subscribe, getKeys)
 
 let spent = () => {}
@@ -91,11 +91,6 @@ export function readRoute(hash: string): Route {
   if (a === 'play' && id && b === 'stage') return { page: 'stage', id }
   if (a === 'play' && id) return { page: 'play', id, tab: b || 'sections' }
   return { page: 'home' }
-}
-/** Choosing how the voices sound goes for every play, the ones that came with their voices included. Without a key those are the only voices there are, so they stay. */
-export async function forgetMadeWith() {
-  if (!getKeys().elevenlabs) return
-  for (const p of await listPlays()) if (p.madeWith) await savePlay({ ...p, madeWith: undefined })
 }
 /** Fetched the first time it's needed, which fails offline, or when a new version has gone out since the app was opened. */
 export const importer = () => import('../importer').catch(() => { throw new Error('Part of the app didn’t load. Check your connection, then close OffBook completely and open it again.') })

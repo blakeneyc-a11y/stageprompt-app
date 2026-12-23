@@ -116,6 +116,9 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
 
   // What they typed goes with the line. Anything typed ahead, while the cue is still playing, stays.
   useEffect(() => (yours ? () => setTyped('') : undefined), [v.item, v.target])
+  const typeBox = useRef<HTMLInputElement>(null)
+  // Pressing a button takes the cursor away; it's wanted back for the next line.
+  useEffect(() => { if (v.phase === 'yours' && !noting && (!document.activeElement || document.activeElement === document.body || document.activeElement instanceof HTMLButtonElement)) typeBox.current?.focus({ preventScroll: true }) }, [v.phase, v.item])
   const page = useRef<HTMLElement>(null)
   // A long speech may have been scrolled; the next line starts at the top.
   useLayoutEffect(() => { if (page.current) page.current.scrollTop = 0 }, [v.item, v.target, v.phase === 'feedback'])
@@ -127,7 +130,9 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
     if (noting) return
     if (e.key === 'Tab') tabbing.current = true
     if (e.repeat || (e.key === ' ' && tabbing.current && e.target instanceof HTMLButtonElement)) return
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return
+    // With nothing typed yet, Space still works the scene, and R asks for another go at the marks.
+    const box = e.target instanceof HTMLInputElement && !!e.target.closest('.typing') && (e.key === 'Escape' || (!typed && (e.key === ' ' ? v.phase !== 'yours' : e.key.toLowerCase() === 'r' && v.phase === 'feedback')))
+    if ((e.target instanceof HTMLInputElement && !box) || e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return
     const k = e.key.toLowerCase()
     const act: Record<string, () => void> = {
       ' ': () => (v.phase === 'feedback' ? s.next() : v.phase === 'yours' ? s.done() : paused ? s.resume() : s.pause()),
@@ -191,7 +196,7 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
         {/* Always there when typing: taking the box away between lines would put an iPhone's keyboard away too. */}
         {!b.listener && !b.live && b.mode !== 'listen' && (
           <form className="typing" onSubmit={e => { e.preventDefault(); if (v.phase === 'feedback') s.next(); else if (v.phase === 'yours' && typed.trim()) { setTyped(''); s.typed(typed) } }}>
-            <input autoFocus aria-label="Type your line" placeholder={v.phase === 'yours' ? 'Type your line' : 'Wait for your cue'} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit" disabled={v.phase !== 'yours'}>Check</Btn>
+            <input autoFocus ref={typeBox} onKeyDown={e => { if (e.key === 'Enter' && e.repeat) e.preventDefault() }} aria-label="Type your line" placeholder={v.phase === 'yours' ? 'Type your line' : 'Wait for your cue'} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit" disabled={v.phase !== 'yours' && v.phase !== 'feedback'}>{v.phase === 'feedback' ? 'Next' : 'Check'}</Btn>
           </form>
         )}
         {v.phase === 'feedback'

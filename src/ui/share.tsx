@@ -32,6 +32,7 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
   const [said, setSaid] = useState('')
   const [sent, setSent] = useState<Awaited<ReturnType<typeof saveFile>>>()
   const [problem, setProblem] = useState('')
+  const [recording, setRecording] = useState(false)
   const plan: PlanItem[] = useMemo(() => planScene(items, staged, settings, { includeMe: true }), [items, staged, settings])
   const count = () => { audioKeys().then(have => setMissing(estimate(plan, have).toBuy), () => {}) }
   useEffect(count, [plan])
@@ -58,10 +59,10 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
       <h3>1. Record every voice</h3>
       {missing === undefined ? <p className="muted">Checking…</p>
         : missing === 0 ? <p>Every line is recorded, yours included.</p>
-        : keys.elevenlabs ? <Ready play={staged} items={items} includeMe onChange={() => { count(); setReady(undefined); setSent(undefined) }} />
+        : keys.elevenlabs ? <Ready play={staged} items={items} includeMe onChange={() => { count(); setReady(undefined); setSent(undefined) }} onBusy={setRecording} />
         : <p>{voiced ? `${plural(missing, 'line')} ${missing === 1 ? 'isn’t' : 'aren’t'} recorded yet.` : 'None of the voices are recorded yet.'} Without them the cast hear their own phone’s voice. <a href="#/settings">Add your ElevenLabs key</a> to record them.</p>}
       <h3>2. Send the file</h3>
-      {!ready && <div className="row"><Btn kind="main" icon="share" disabled={pack !== undefined} onClick={() => void make()}>{pack !== undefined ? 'Packing it up…' : 'Make the cast’s file'}</Btn></div>}
+      {!ready && <div className="row"><Btn kind="main" icon="share" disabled={pack !== undefined || recording} onClick={() => void make()}>{pack !== undefined ? 'Packing it up…' : 'Make the cast’s file'}</Btn></div>}
       {pack !== undefined && <Bar pct={pack} label="Packing the file" />}
       {ready && <div className="row"><Btn kind="main" icon="share" onClick={() => { void saveFile(ready.name, ready.blob).then(setSent) }}>{willShare(ready.name, ready.blob) ? 'Send it' : 'Save the file'} ({Math.max(1, Math.round(ready.blob.size / 1e6))} MB)</Btn></div>}
       {sent === 'downloaded' && <Note kind="good">Saved to your downloads. Attach it to a message.</Note>}

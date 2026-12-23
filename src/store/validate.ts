@@ -167,7 +167,7 @@ export function cleanPlay(v: unknown): Play {
     ...(p.view === 'director' && { view: 'director' as const }),
     ...(directed.length && { notes: directed }),
     ...(Array.isArray(p.binned) && p.binned.length && { binned: p.binned.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(-1000) }),
-    ...(p.madeWith ? made(p.madeWith) : {}),
+    ...(p.madeWith ? made(p.madeWith) : {}), ...(p.received === true && { received: true }),
     ...maybe(p, 'source', x => {
       const s = obj(x, 'the source')
       return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }
@@ -195,7 +195,8 @@ export function cleanProgress(v: unknown, play: Play): LineProgress[] {
   })
 }
 
-const made = (v: unknown) => { const m = cleanMadeWith({ readDirections: false, ...(v as object) }); return m ? { madeWith: { voiceModel: m.voiceModel, acting: m.acting } } : {} }
+const sound = (v: unknown) => { const m = cleanMadeWith({ ...(v as object), readDirections: false }); return m && { voiceModel: m.voiceModel, acting: m.acting } }
+const made = (v: unknown) => { const m = sound(v), when = sound((v as { when?: unknown }).when); return m ? { madeWith: { ...m, ...(when && { when }) } } : {} }
 /** Settings this version doesn't know are left out: the script is still good without them. */
 function cleanMadeWith(v: unknown): MadeWith | undefined {
   const m = (v && typeof v === 'object' ? v : {}) as MadeWith

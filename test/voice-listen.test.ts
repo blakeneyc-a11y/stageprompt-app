@@ -104,6 +104,12 @@ describe('EndOfLine', () => {
     expect(state).toBe('done'); expect(at).toBeGreaterThan(6200); expect(at).toBeLessThan(6900)
     expect(run(new EndOfLine(10, 1200), [...trace([{ quiet: 800 }, { say: 3800 }]), ...none(4000)]).state).toBe('done')
   })
+  it('hears a quiet voice that starts at once in a room known to be quiet', () => {
+    for (const voice of [-24, -30, -34]) expect(run(new EndOfLine(1, 1200, -60), trace([{ say: 600 }, { quiet: 5000 }], { room: -60, voice })).state).toBe('done')
+  })
+  it('hears one short word from a microphone that goes to nothing between words', () => {
+    expect(run(new EndOfLine(1, 1200), [...trace([{ say: 350 }]), ...Array(200).fill(0)])).toMatchObject({ state: 'done' })
+  })
   it('is not fooled when the room is noisier than it was for the line before', () => {
     expect(run(new EndOfLine(6, 1200, -62), trace([{ quiet: 9000 }], { room: -40 })).state).toBe('waiting')
   })

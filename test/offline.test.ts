@@ -62,8 +62,10 @@ describe('without signal', () => {
   it('doesn’t pile up old versions', async () => {
     const net: Record<string, string> = build('1'), w = worker(net)
     await w.install()
+    await w.ask('/assets/font-a.woff2').catch(() => {}); w.store.set('/assets/pdf-x.mjs', 'reader')
     for (const n of ['2', '3']) { Object.assign(net, build(n)); await w.ask('/', 'navigate') }
     expect([...w.store.keys()].filter(k => k.endsWith('.js'))).toEqual(['/assets/index-2.js', '/assets/index-3.js'])
+    expect(w.store.has('/assets/pdf-x.mjs')).toBe(true)
   })
   it('leaves the worker before in charge when it can’t fetch everything', async () => {
     const w = worker({ '/': page('9') })

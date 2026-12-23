@@ -167,7 +167,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   /** Every go at a line has a number, so marks that arrive late never replace a newer go's. */
   let goes = 0
   const newest = new Map<string, number>()
-  type Go = { n: number; help: Help }
+  /** `help` is what they could see: it can change until they have said it. */
+  type Go = { n: number; help: Help; said?: boolean }
   const newGo = (): Go => ({ n: ++goes, help })
   /** Next was pressed while a line was still being checked: mark it, and don't stop to show it. */
   let hurry = false
@@ -375,6 +376,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       readyAhead(end + 1)
       const shown = view.reveal, go = newGo()
       const settle = (said: string) => {
+        if (!go.said && r === run) go.help = help
         let full = had ? `${had} ${said}` : said
         let g = mark(text, full)
         // Given the next few words, some carry on and some start the line again.
@@ -413,7 +415,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       const moved = await new Promise<'on' | 'nothing' | 'stale'>((ok, no) => {
         let gone = false
         const comeBack = (kept?: string) => { ok('stale'); if (view.phase !== 'finished') void steady(r).then(() => giveUpAndPrompt(kept), () => {}) }
-        hearThem(item, text, r, () => { gone = true; go.help = help; pending++; ok('on') }).finally(() => { if (gone) pending-- }).then(said => {
+        hearThem(item, text, r, () => { gone = true; go.help = help; go.said = true; pending++; ok('on') }).finally(() => { if (gone) pending-- }).then(said => {
           const out = settle(said)
           // They have pressed something since. What they said still counts.
           if (r !== run) return ok('stale')
@@ -455,7 +457,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       if (nudged) { walkedOff(); return true }
       nudged = keep = true
       // They have the words to go on with already.
-      if (had && view.given) { set({ notice: 'I didn’t hear anything. Carry on from where you were.' }); return false }
+      if (had && view.given && view.reveal) { set({ notice: 'I didn’t hear anything. Carry on from where you were.' }); return false }
       set({ reveal: Math.max(1, view.reveal) as 1 | 2, given: { text: opening(text) }, notice: 'I didn’t hear anything, so here’s how it starts.' })
       return false
     }
@@ -490,13 +492,14 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       skipCue = false
       set({ item: line, before: cue.at(-1), cue: false })
-      const go = newGo(), said = await hearThem(line, text, r)
+      // Once Next has been pressed, a check that fails is no reason to stop.
+      const go = newGo(), said = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e })
       check(r)
       const g = mark(text, said)
       if (unclear) { set({ notice: UNCLEAR }); prompted = false; justSaid = line.id; silences = 0; continue }
       if (said) silences = 0
       else if (++silences > 2) return walkedOff()
-      if (!said && hurry) { prompted = false; continue }
+      if (hurry && (!said || g.calledForLine)) { prompted = false; continue }
       if (!said || g.calledForLine) {
         await giveLine(line, text, r)
         skipCue = true; prompted = true; at--

@@ -125,8 +125,8 @@ export function reworded(before: Play, after: Play): Set<string> {
   const old = new Map(before.scenes.flatMap(s => s.items).filter(isLine).map(l => [l.id, spoken(l)]))
   return new Set(after.scenes.flatMap(s => s.items).filter(isLine).filter(l => { const a = old.get(l.id), b = spoken(l); return a !== undefined && a !== b && !!b && grade(b, a).score < 100 }).map(l => l.id))
 }
-/** The words have changed: what was solid has to be learned again. */
-export const relearn = (p: LineProgress): LineProgress => ({ ...p, box: Math.min(p.box, 1), due: 0 })
+/** The words have changed: what was solid has to be learned again, and goes at the old words don't help. */
+export const relearn = (p: LineProgress): LineProgress => ({ ...p, box: Math.min(p.box, 1), due: 0, attempts: p.attempts.slice(-1) })
 
 export type Status = 'new' | 'learning' | 'shaky' | 'solid'
 export function status(p?: LineProgress): Status {

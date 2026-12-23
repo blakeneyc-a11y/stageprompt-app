@@ -384,7 +384,8 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
   if (ordered === rows && jumps) {
     const cols: Run[][][] = [[]]
     rows.forEach((row, i) => { if (i && y(row) - y(rows[i - 1]) > 200 && row[0].x > rows[i - 1][0].x + 60) cols.push([]); cols.at(-1)!.push(row) })
-    const edge = (c: Run[][]) => Math.min(...c.map(r => r[0].x)), first = edge(cols[0])
+    // Not the very furthest out: that may be a page number.
+    const edge = (c: Run[][]) => c.map(r => r[0].x).sort((a, b) => a - b)[Math.floor(c.length / 10)], first = edge(cols[0])
     for (const c of cols.slice(1)) for (const r of c) shift.set(r, edge(c) - first)
   }
   const drops = ordered.slice(1).map((r, i) => y(ordered[i]) - y(r)).filter(d => d > 0).sort((a, b) => a - b)

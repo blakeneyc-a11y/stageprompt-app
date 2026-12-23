@@ -116,7 +116,10 @@ export class EndOfLine {
       if (!this.settled) {
         if (now - this.window[0].t >= 400) this.settle()
       } else this.hear(this.smooth, dt, now, this.threshold())
-    } else this.run = 0
+    } else {
+      this.run = 0
+      if (!this.settled && this.window.length && now - this.window[0].t >= 400) this.settle(true)
+    }
 
     const quiet = now - (this.lastVoice ?? now)
     if (this.state === 'waiting' && now - this.began >= (this.peak ? NO_SPEECH_MS : this.blind)) this.state = 'silent'
@@ -126,10 +129,12 @@ export class EndOfLine {
   }
 
   /** After a moment of listening, judge the room and then go back over that moment for early speech. */
-  private settle() {
+  private settle(gaps = false) {
     this.settled = true
     const { low, high } = this.spread()
-    const steady = high - low < 9 && high < -28
+    // Well above what this room was a moment ago, it has to be as even as a machine: a quiet voice can hold steady too.
+    const jump = this.floor !== undefined && low - this.floor > 12
+    const steady = !gaps && high - low < (jump ? 4.5 : 9) && high < -28
     // Loud from the first instant with no gaps is someone already talking, unless it's just a loud steady room.
     // A steady room is believed even when it's noisier than it was for the last line.
     this.floor = steady ? low : Math.min(this.floor ?? -45, low)
@@ -478,7 +483,8 @@ function browserListener(cfg: { patience: number; lang?: string }): Listener {
         let live = ''
         let over = false, closing = false, quickEnds = 0, startedAt = 0, glow = 0
         let retry: ReturnType<typeof setTimeout> | undefined, guard: ReturnType<typeof setTimeout> | undefined
-        const all = () => joinPieces([...kept, live])
+        // A plain join: after a pause, "I don't know. I don't know what to say" is what they said.
+        const all = () => [...kept, live].filter(Boolean).join(' ')
 
         const wrap = (tell: () => void) => {
           if (over) return
