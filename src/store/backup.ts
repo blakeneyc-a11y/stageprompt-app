@@ -140,7 +140,7 @@ const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = [], binned
   return all.length ? all : undefined
 }
 /** Only someone directing can delete a note. For an actor these are the director's, who may have put one back on the list since. */
-const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !theirs.notes?.some(n => n.id === id && (mine.received || (n.changedAt ?? 0) > (mine.notesAt ?? mine.updatedAt)))))
+const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !mine.notes?.some(n => n.id === id && (n.private || (n.own && n.done))) && !theirs.notes?.some(n => n.id === id && (mine.received || (n.changedAt ?? 0) > (mine.notesAt ?? mine.updatedAt)))))
 /** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
 const notesFromDirector = (mine: Play, theirs: Play) =>
   !mine.received || mine.view === 'director' ? joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || !theirs.binned?.includes(n.id)), binnedAfter(mine, theirs))

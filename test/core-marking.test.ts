@@ -54,3 +54,7 @@ describe('accents as they are printed', () => {
     expect(grade('‘Happy birthday,’ he said.', 'Unhappy birthday, he said.').score).toBeLessThan(100)
   })
 })
+
+it.each([['He wrote two cheques.', 'He wrote two checks.'], ['Marvellous!', 'Marvelous!'], ['The tyres are flat.', 'The tires are flat.'], ['I practised all night.', 'I practiced all night.'], ['There are draughts everywhere.', 'There are drafts everywhere.'], ['Afterwards we ploughed on.', 'Afterward we plowed on.'], ['We made enquiries.', 'We made inquiries.']])('British on the page, American from the recogniser: %s', (line, said) => {
+  expect(grade(line, said).score).toBe(100); expect(grade(said, line).score).toBe(100)
+})

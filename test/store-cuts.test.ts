@@ -154,3 +154,10 @@ it('a note sent and then kept private goes from the actor who made the play', as
   await fresh(); await importFile(first); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => saveNote(p, note), 3000); const one = await castFile(); await update(p => saveNote(p, { ...note, private: true }), 4000); const two = await castFile()
   await fresh(); await savePlay(actor); await importFile(one); expect((await getPlay('p1'))!.notes).toHaveLength(1); await importFile(two); expect((await getPlay('p1'))!.notes ?? []).toHaveLength(0)
 })
+
+it('a director who goes back to acting keeps the notes nobody else was sent', async () => {
+  await savePlay(base({ me: ['c2'], updatedAt: 1000 })); const first = await castFile(), other = (await getPlay('p1'))!
+  await fresh(); await importFile(first); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => saveNote(p, { ...note, private: true }), 2000); const sent = await castFile(); await update(p => ({ ...p, view: undefined, me: ['c1'] }), 2500); const director = (await getPlay('p1'))!
+  await fresh(); await savePlay(other); await importFile(sent); await update(p => setCut(p, 'l3', true), 4000); const back = await castFile()
+  await fresh(); await savePlay(director); await importFile(back); expect((await getPlay('p1'))!.notes).toHaveLength(1)
+})

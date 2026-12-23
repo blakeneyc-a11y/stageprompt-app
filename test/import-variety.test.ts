@@ -310,6 +310,8 @@ describe('what a description says about a voice', () => {
     expect(accentFrom('A trainee surveyor from Cork.')).toBe('Irish')
     expect(accentFrom('waitress, from Birmingham, Alabama')).toBe('American Southern')
     expect(accentFrom('a retired nurse from New England')).toBe('New England')
+    expect(accentFrom('a nurse from New York')).toBe('New York')
+    expect(accentFrom('a nurse from York')).toBe('Yorkshire')
     expect(accentFrom('a West Indian bus driver')).toBe('West Indian')
     expect(accentFrom('an Italian-American barber')).toBe('American')
     expect(accentFrom('a French teacher who hates children')).toBeUndefined()

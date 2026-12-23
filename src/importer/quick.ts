@@ -727,12 +727,19 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   // Anything above the last heading before the talk starts is a title page.
   const talk = sure[0] ?? 0
   const opening = lines.findLastIndex((l, i) => i < talk && !!headingOf(l.text))
+  // "Waiter: Your table, sir.", once in the whole play: a name, when it is set off just as all the others are.
+  const ends = Math.max(0, ...sure), unnamed = lines.filter((l, i) => i > talk && i < ends && !main.has(i) && !isBracketed(l.text) && !l.italic && !headingOf(l.text)).length
+  const capitals = sure.filter(i => main.get(i)!.label === main.get(i)!.label.toUpperCase()).length > sure.length * 0.5
+  const marks = [
+    (l: TextLine) => /^[^\t:]{2,40}\t/.test(l.text), (l: TextLine, h: Head) => !!l.lead && nameKey(l.lead) === nameKey(h.label),
+    ...(unnamed < sure.length * 0.05 ? [(l: TextLine) => /^[^\t:]{2,40}:/.test(l.text)] : []),
+  ].filter(m => style === 'beside' && sure.filter(i => m(lines[i], main.get(i)!)).length > sure.length * 0.9)
   for (const [i, h] of main) {
     const l = lines[i], x = nameX.get(l.page), known = sure.includes(i), off = x === undefined ? 0 : Math.abs(place(l) - x)
     const misplaced = style === 'above' && x !== undefined && spread < 4 && Math.abs(apart) > 12 && off > (centred ? 8 : Math.abs(apart) * 0.6)
     // A verse of capitals under a name is a song, not five more characters.
     const lyric = style === 'above' && gapped && !l.gap && !known
-    const plainMark = style === 'beside' && /^[^.]{2,40}?[:\t]/.test(l.text) && h.label === h.label.toUpperCase()
+    const plainMark = style === 'beside' && ((h.label === h.label.toUpperCase() && /^(?:(?:MR|MRS|MS|DR|ST|PROF|REV|CAPT|SGT)\.|[^.]){2,40}?[:\t]/.test(l.text)) || (i > talk && h.label !== h.label.toUpperCase() && !capitals && marks.some(m => m(l, h))))
     // The waiter with one line: his name must stand just as the others do, over words of ordinary speech.
     const next = lines[i + 1], before = lines[i - 1]
     const oneLiner = style === 'above' && i > opening && !!next && !/^(?:an?\s.*\b(?:play|comedy|drama|musical)\b|(?:written\s+)?by\b)/i.test(next.text) && !next.gap && !shouted(next.text) && nameKey(h.label).split(' ').length <= 3
@@ -787,7 +794,7 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
   const turns = new Map<string, number>()
   order.forEach((k, i) => { const p = order[i - 1]; if (p && p !== k) { const t = [p, k].sort().join('|'); turns.set(t, (turns.get(t) ?? 0) + 1) } })
   const courtesy = (k: string) => /^(MR|MRS|MS|MISS) /.exec(k)?.[1]
-  const apart = (a: string, b: string) => (listedFull.has(a) && listedFull.has(b)) || (courtesy(a) && courtesy(b) && courtesy(a) !== courtesy(b)) || (turns.get([a, b].sort().join('|')) ?? 0) > 1
+  const apart = (a: string, b: string) => (listedFull.has(a) && listedFull.has(b)) || (courtesy(a) && courtesy(b) && courtesy(a) !== courtesy(b)) || (turns.get([a, b].sort().join('|')) ?? 0) > Math.max(1, 0.1 * Math.min(count.get(a) ?? 0, count.get(b) ?? 0))
   const kin = (a: string, b: string) => sameButForTitle(a, b) && !apart(a, b)
   /** One family shares a surname, so a short form only belongs to somebody when all it could mean are the same person. */
   const oneFamily = (a: string, b: string) => {
@@ -815,7 +822,7 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
       if (count.has(cutShort[0])) parent.set(root(k), root(cutShort[0]))
       else printed.set(k, cutShort[0])
     } else if (k.length <= 5 && !k.includes(' ') && !CHORUS.test(k)) {
-      const longer = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => !apart(o, k) && o.length > k.length + 1 && o.split(' ').some(w => w.startsWith(k) && w !== k))
+      const longer = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => !apart(o, k) && o.length > k.length + 1 && o.split(' ').some(w => w.startsWith(k) && w !== k && w !== `${k}'S`))
       const inHeads = longer.filter(o => count.has(o))
       if (inHeads.length === 1) parent.set(root(k), root(inHeads[0]))
       else if (longer.length === 1 && !lines.some(l => new RegExp(`\\b${k}\\b(?!\\.)`).test(l.text.slice(k.length + 1)))) printed.set(k, longer[0])

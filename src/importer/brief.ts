@@ -18,7 +18,7 @@ const ACCENTS = ['Irish', 'Scottish', 'Scots', 'Welsh', 'English', 'British', 'C
 /** Where somebody comes from says how they talk. Only used after words such as "from" or "grew up in". */
 const PLACES: [RegExp, string][] = [
   [/\bNew England\b/, 'New England'], [/\bWest Indies\b/, 'West Indian'],
-  [/\b(?:Leeds|Bradford|Sheffield|Hull|York|Barnsley|Halifax|Huddersfield|Yorkshire)\b/, 'Yorkshire'],
+  [/\b(?:Leeds|Bradford|Sheffield|Hull|(?<!New )York|Barnsley|Halifax|Huddersfield|Yorkshire)\b/, 'Yorkshire'],
   [/\b(?:Manchester|Salford|Bolton|Oldham|Rochdale|Wigan|Blackpool|Preston|Lancashire)\b/, 'Lancashire'],
   [/\b(?:Liverpool|Birkenhead|Merseyside)\b/, 'Liverpudlian'], [/\b(?:Newcastle|Gateshead|Sunderland|Tyneside)\b/, 'Geordie'],
   [/\bBirmingham\b(?!,? Ala)|\b(?:Dudley|Wolverhampton|Coventry|the Black Country)\b/, 'Brummie'],

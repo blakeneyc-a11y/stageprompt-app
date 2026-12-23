@@ -175,6 +175,12 @@ for (const mode of ['run', 'offbook', 'cues', 'build'] as const) {
     const { h, say } = await alone(mode, text); await say('Line?'); await say(said)
     expect(h.attempts[0].prompted).toBe(true); expect(h.attempts[0].score).toBeLessThan(90)
   })
+  it(`${mode}: joins in on the last words given`, async () => {
+    const { h, say } = await alone(mode, 'I never sold the horse to that man in the market.'); await say('Line?')
+    const gave = h.s.view().given!.text.replace(/[.,]/g, '').split(' '), from = Math.max(1, gave.length - 3)
+    await say('I never sold the horse to that man in the market'.split(' ').slice(from).join(' '))
+    expect(h.attempts[0].prompted).toBe(true); expect(h.attempts[0].score).toBeGreaterThanOrEqual(97)
+  })
   it(`${mode}: calls twice, carrying on each time from the words given`, async () => {
     const text = 'I took the lantern down to the water before it was light, because nobody else would go.', bare = text.replace(/[.,]/g, '').split(' ')
     const { h, say } = await alone(mode, text); await say('Line?')

@@ -160,7 +160,7 @@ function pieces(t: string, at: number): Piece[] {
   return out
 }
 
-const SPELL: [RegExp, string][] = [[/ys(e|ed|es|ing)$/, 'yz$1'], [/is(e|ed|es|ing|ation|ations|er)$/, 'iz$1'], [/our(s|ed|ing|ite|ites|ful|less|able|hood|ly)?$/, 'or$1'], [/([ae])ll(ed|ing|er|ers|or|ors)$/, '$1l$2']]
+const SPELL: [RegExp, string][] = [[/ys(e|ed|es|ing)$/, 'yz$1'], [/is(e|ed|es|ing|ation|ations|er)$/, 'iz$1'], [/our(s|ed|ing|ite|ites|ful|less|able|hood|ly)?$/, 'or$1'], [/([ae])ll(ed|ing|er|ers|or|ors|ous|ously)$/, '$1l$2']]
 
 export const flatten = (raw: string) => {
   let f = raw.replace(/[' ]/g, '')

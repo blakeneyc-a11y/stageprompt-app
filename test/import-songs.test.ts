@@ -94,3 +94,13 @@ test.each([['WAITER', '(bowing) Your table, sir.', undefined], ['ALL', '(togethe
   expect(play.scenes.flatMap(s => s.items).filter(isLine)).toHaveLength(25)
   expect(play.scenes.map(s => s.title.toUpperCase())).not.toContain(who)
 })
+
+test.each([[': ', 'Waiter'], ['\t', 'Waiter'], [': ', 'Mrs. Ames']])('a mixed-case name%swith one line in the whole play: %s', async (sep, who) => {
+  const small = [...talk, ...talk].map(([w, s]) => `${w[0]}${w.slice(1).toLowerCase()}${sep}${s}`)
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx([...small, `${who}${sep}Your table is ready.`, ...small].map(t => par(run(t))).join('')) })
+  expect(play.characters).toHaveLength(3); expect(play.scenes.flatMap(s => s.items).filter(isLine)).toHaveLength(25)
+})
+test('MRS. AMES: once only, in capitals', async () => {
+  const { play } = await quickRead({ text: [...talk, ...talk, ['MRS. AMES', 'Your table is ready.'], ...talk].map(([w, s]) => `${w}: ${s}`).join('\n') })
+  expect(play.characters).toHaveLength(3)
+})
