@@ -104,13 +104,14 @@ export function check(play: Play, source: Pick<Source, 'lines' | 'scanned' | 'pa
   const gaps: Gap[] = []
   let open: Gap | undefined
   const labels = new Set(play.characters.flatMap(c => [c.name, ...(c.aliases ?? [])]).map(nameKey))
+  const titles = new Set(play.scenes.map(s => nameKey(s.title)))
   /** Words straight after a speaker's name, on the same line or the one below it. */
   const isSpeech = (at: number) =>
     labels.has(nameKey(lines[at - 1]?.text ?? '')) || labels.has(nameKey(/^(.{1,40}?)(?:[:.]\s|\t)/.exec(lines[at].text)?.[1] ?? ''))
   lines.forEach((l, at) => {
     const n = total.get(at) ?? 0
     if (!n && open) return
-    const gone = n > 0 && (lost.get(at) ?? 0) >= n * 0.6 && !headingOf(l.text) && !isBreak(l.text) && !isEnding(l.text) && !/^\W*\d+\W*$/.test(l.text)
+    const gone = n > 0 && (lost.get(at) ?? 0) >= n * 0.6 && !headingOf(l.text) && !isBreak(l.text) && !isEnding(l.text) && !titles.has(nameKey(l.text)) && !/^\W*\d+\W*$/.test(l.text)
     if (!gone) { open = undefined; return }
     if (!open || open.page !== l.page) gaps.push((open = { at, page: l.page, text: l.text, words: 0, speech: isSpeech(at) && lost.get(at) === n }))
     else if (open.text.length < 60) open.text += ` ${l.text}`

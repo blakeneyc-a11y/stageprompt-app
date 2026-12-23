@@ -1,6 +1,6 @@
 /** Directing: the running order, who's here tonight, notes, and a section seen from the front of the house. */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { clock, crewNotes, firstWords, isFor, notesFor, notesText, partSizes, people, placeNotes, rehearsable, removeNote, runningTime, saveNote, setCut, whoIsIn, type Person, type Placed, type Runnable } from '../core/director'
+import { called, clock, crewNotes, firstWords, isFor, notesFor, notesText, partSizes, people, placeNotes, rehearsable, removeNote, runningTime, saveNote, setCut, whoIsIn, type Person, type Placed, type Runnable } from '../core/director'
 import { asStaged } from '../core/practice'
 import { isLine, uid, type Character, type DirectorNote, type Item, type NoteKind, type Play, type Scene } from '../core/types'
 import { setSettings, settingsFor } from '../store/settings'
@@ -98,9 +98,9 @@ export function WhosHere({ play }: { play: Play; update?: Update }) {
       <ul className="dr-cards">
         {rows.map(r => (
           <li key={r.scene.id}>
-            <h3><a href={sceneLink(play, r.scene)}>{r.scene.title}</a></h3>
+            <h3><a href={sceneLink(play, r.scene)}>{called(play, r.scene)}</a></h3>
             <p>{clock(runningTime(r.scene.items)).replace(/^u/, 'U')}{r.present.length > 0 && `, with ${named(r.present.map(p => partIn(play, p, r.scene)))}`}.{r.missing.length > 0 && <b> {missingWords(play, r)}</b>}</p>
-            {r.present.length > 0 && <Btn icon="play" disabled={wait || finding} aria-label={`Run it: ${r.scene.title}`} onClick={() => void start(liveRun(staged, r.scene, here), true)}>Run it</Btn>}
+            {r.present.length > 0 && <Btn icon="play" disabled={wait || finding} aria-label={`Run it: ${called(play, r.scene)}`} onClick={() => void start(liveRun(staged, r.scene, here), true)}>Run it</Btn>}
           </li>
         ))}
       </ul>
@@ -144,7 +144,7 @@ export function RunSheet({ play }: { play: Play }) {
               const cast = byId(play, whoIsIn(scene)), open = notes.get(scene.id)
               return (
                 <li key={scene.id}><a href={sceneLink(play, scene)}>
-                  <h3>{scene.title}</h3>
+                  <h3>{called(play, scene)}</h3>
                   {scene.summary && <p>{scene.summary}</p>}
                   <div className="foot">
                     <span className="faces">{cast.slice(0, 6).map(c => <Tile key={c.id} c={c} />)}{cast.length > 6 && <b className="dr-more" aria-hidden="true">+{cast.length - 6}</b>}<span className="vh">{cast.length ? `With ${named(cast.map(c => c.name))}. ` : 'Nobody speaks. '}</span></span>
@@ -190,7 +190,7 @@ export function NoteEditor({ play, scene, item, note, onSave, onDelete, onClose 
   const save = () => onSave({ ...note, id: note?.id ?? uid(), at: note?.at ?? Date.now(), kind, text: text.trim(), who, private: hidden, ...(!note && scene && { scene: scene.id }), ...(!note && item && { item: item.id }) })
   return (
     <Sheet title={note ? 'Change this note' : 'Add a note'} onClose={onClose}>
-      <p className="muted">{item ? `On “${firstWords(item, 10)}”` : scene ? `On the whole of “${scene.title}”` : 'On the whole play'}</p>
+      <p className="muted">{item ? `On “${firstWords(item, 10)}”` : scene ? `On the whole of “${called(play, scene)}”` : 'On the whole play'}</p>
       <label className="field"><span>The note</span><textarea ref={box} rows={3} maxLength={5000} value={text} onChange={e => setText(e.target.value)} /></label>
       <div className="dr-kinds"><Segmented label="What it’s about" value={kind} options={KINDS} onChange={setKind} /></div>
       <div className="field" role="group" aria-label="Who it’s for">
@@ -265,7 +265,7 @@ export function Notes({ play, update }: { play: Play; update: Update }) {
       <div className="dr-notes">
         {groups.map(({ scene, rows }) => (
           <div key={scene?.id ?? ''}>
-            <h2>{scene ? <a href={sceneLink(play, scene)}>{scene.title}</a> : 'The whole play'}</h2>
+            <h2>{scene ? <a href={sceneLink(play, scene)}>{called(play, scene)}</a> : 'The whole play'}</h2>
             <ul>
               {rows.map(p => {
                 const n = p.note, to = forWhom(play, n)
@@ -389,7 +389,7 @@ export function ActorNotes({ play, ids, sceneId }: { play: Play; ids: string[]; 
       <h2>From your director</h2>
       <ul>
         {list.map(({ note: n, scene, item }) => {
-          const where = [item && `“${firstWords(item)}”`, !sceneId && (scene ? scene.title : 'The whole play')].filter(Boolean).join(', ')
+          const where = [item && `“${firstWords(item)}”`, !sceneId && (scene ? called(play, scene) : 'The whole play')].filter(Boolean).join(', ')
           return <li key={n.id}><small>{kindName(n.kind)}{!n.who?.length && ', for everyone'}</small><p>{n.text}</p>{where && <small>{where}</small>}</li>
         })}
       </ul>

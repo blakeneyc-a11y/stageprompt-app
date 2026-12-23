@@ -48,5 +48,8 @@ describe('accents as they are printed', () => {
     ['He tole me yer leavin’.', 'He told me you’re leaving.'],
     ['I didnae see him, and I cannae help ye.', 'I didn’t see him, and I can’t help you.'],
   ])('%s', (line, said) => { expect(grade(line, said).score).toBeGreaterThanOrEqual(96) })
-  it('still minds a different word', () => { expect(grade('I left it at the shop.', 'I left it hat the shop.').score).toBeLessThan(100) })
+  it('still minds a different word', () => {
+    expect(grade('I left it at the shop.', 'I left it hat the shop.').score).toBeLessThan(100)
+    expect(grade('‘Happy birthday,’ he said.', 'Unhappy birthday, he said.').score).toBeLessThan(100)
+  })
 })

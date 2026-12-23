@@ -157,6 +157,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let gate: { wait: Promise<void>; open: () => void } | undefined
   /** The half of a line they had before calling for the rest. */
   let carry = { id: '', text: '' }
+  /** Of several speeches said in one go, the ones they have been given words of. */
+  let fed = { id: '', lines: new Set<string>() }
   /** Lines said but still being checked. */
   let pending = 0
   let silences = 0
@@ -387,6 +389,14 @@ export function createSession(cfg: Config, deps: Deps): Session {
       if (turn.length > 1) set({ target: text })
       readyAhead(end + 1)
       const shown = view.reveal, go = newGo()
+      // Several speeches in one go: only the ones whose words they were given count as prompted.
+      const count = (t: string) => t.split(/\s+/).filter(Boolean).length
+      if (!wasPrompted || fed.id !== item.id) fed = { id: item.id, lines: new Set() }
+      if (wasPrompted && !(view.given?.mid && !had && fed.lines.size)) {
+        const from = had ? count(text) - count(restOf(text, had) || text) : 0, to = shown === 1 && view.given && !(view.given.mid && !had) ? from + count(view.given.text) : Infinity
+        let start = 0
+        for (const l of turn) { const end = start + count(spoken(l)); if (start < to && end > from) fed.lines.add(l.id); start = end }
+      }
       const settle = (said: string) => {
         if (!go.said && r === run) go.help = help
         let full = had ? `${had} ${said}` : said
@@ -398,7 +408,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) return { kept: full.replace(LINE_AT_END, '') }
         if (!said) return 'nothing' as const
         if (turn.length === 1) return record(item, g, wasPrompted, go)
-        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), wasPrompted, go))
+        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), fed.lines.has(turn[n].id), go))
         return parts.reduce((a, b) => (b.grade.score < a.grade.score ? b : a))
       }
       const giveUpAndPrompt = (kept = had) => launch(async r2 => {

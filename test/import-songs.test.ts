@@ -48,3 +48,19 @@ test('"Act One 23" at the top of a pasted page is not part of anybody’s speech
   const { play } = await quickRead({ text: ['ACT ONE', ...[20, 21, 22, 23, 24, 25].flatMap(page)].join('\n') })
   expect(lines(play)).toHaveLength(36); expect(outline(play).filter(l => /\d\d/.test(l))).toEqual([])
 })
+
+const upper = ([w, s]: [string, string]) => heading2(w) + par(run(s)), heading2 = (t: string) => `<w:p><w:pPr><w:spacing w:before="200"/><w:jc w:val="center"/></w:pPr>${run(t)}</w:p>`
+test('speeches in bold, under centred names, stay speeches', async () => {
+  const body = [...talk, ...talk].map(upper).join('') + heading2('JOAN') + par(run('Get out!', 'b')) + heading2('CALLUM') + par(run('Who told you that?', 'b')) + [...talk, ...talk].map(upper).join('')
+  const out = loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play)
+  expect(out).toContain('joan: get out!'); expect(out).toContain('callum: who told you that?'); expect(out).toHaveLength(26)
+})
+test('a sign read aloud in bold does not end the speech', async () => {
+  const body = [...talk, ...talk].map(P).join('') + P(['JOAN', 'It says']) + heading('KEEP OFF THE GRASS') + par(run('There is no grass.')) + [...talk, ...talk].map(P).join('')
+  const said = loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play).join(' ')
+  expect(said).toMatch(/keep off the grass/); expect(said).toMatch(/there is no grass/)
+})
+test('a direction after a line that ends on a stressed word is not a song', async () => {
+  const body = [...talk, ...talk].map(P).join('') + par(run('JOAN: I was '), run('there.', 'i')) + par(run('Rain against the glass. A long quiet.', 'i')) + talk.map(P).join('')
+  expect(loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play)).toContain('joan: i was there.')
+})

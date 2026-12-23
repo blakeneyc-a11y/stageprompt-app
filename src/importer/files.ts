@@ -23,7 +23,7 @@ export type TextLine = {
   lead?: string
   leadItalic?: boolean
   /** The words after the name are in italics, as songs often are. */
-  sings?: boolean
+  sings?: number
   centred?: boolean
   /** Stretches of print with a wide space between them, as when two people speak side by side. */
   cells?: { x: number; t: string }[]
@@ -363,7 +363,7 @@ const silence = <T extends { t: string; bold?: boolean }>(row: T[]) => { const l
 const withLead = (runs: Parameters<typeof leadOf>[0], quiet?: string) => { const lead = leadOf(runs) ?? (runs.length && runs.every(r => r.bold) && quiet && quiet.length <= 40 ? quiet : undefined); return lead ? { lead, ...(runs[0].italic && !runs[0].bold && { leadItalic: true }) } : {} }
 
 /** Upright (or bold) to start with, slanted to the end. */
-const sings = (row: { t: string; italic?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)); return s.length > 1 && !s[0].italic && !!s.at(-1)!.italic && !/[)\]]\W*$/.test(row.map(r => r.t).join('').trim()) ? { sings: true } : {} }
+const sings = (row: { t: string; italic?: boolean }[]) => { const s = row.filter(r => /[\p{L}\d]/u.test(r.t)), at = row.findIndex(r => r.italic && /[\p{L}\d]/u.test(r.t)); return s.length > 1 && !s[0].italic && at > 0 && s.slice(s.indexOf(row[at])).every(r => r.italic) && !/[)\]]\W*$/.test(row.map(r => r.t).join('').trim()) ? { sings: row.slice(0, at).map(r => r.t).join('').replace(/\s+/g, ' ').trim().length } : {} }
 
 type Run = { t: string; x: number; y: number; w: number; h: number; font: string }
 

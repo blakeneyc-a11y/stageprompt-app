@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { asStaged, countWords, myLines, pickCues, sceneStats, speeches, status } from '../core/practice'
+import { called } from '../core/director'
 import { isLine, isMine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
 import { MyPart, myViews } from './bio'
 import { myParts, named, Tile, Who } from './cast'
@@ -82,8 +83,8 @@ function BackTo({ play, progress }: Loaded) {
   // The last section may be one that only the part they had before is in.
   if (!scene || (play.me?.length && !myLines(scene, play.me).length)) return null
   const run = lastRun(staged, scene, progress)
-  if (!run) return <a className="btn main carry" href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{scene.title}”</span></a>
-  return <><Btn kind="main" className="carry" disabled={wait || finding} onClick={() => void start(run)}><Icon name="play" size={18} /><span>Carry on with “{scene.title}”</span></Btn>{sheet}</>
+  if (!run) return <a className="btn main carry" href={`#/${playPath(play.id, `scene/${encodeURIComponent(scene.id)}`)}`}><Icon name="play" size={18} /><span>Back to “{called(play, scene)}”</span></a>
+  return <><Btn kind="main" className="carry" disabled={wait || finding} onClick={() => void start(run)}><Icon name="play" size={18} /><span>Carry on with “{called(play, scene)}”</span></Btn>{sheet}</>
 }
 /** An old address for a section the script no longer has. */
 export const NoSection = ({ id }: { id: string }) => <div className="page narrow"><h1>That section isn’t in the script any more</h1><Btn kind="main" onClick={() => go(playPath(id), true)}>See all the sections</Btn></div>
@@ -143,7 +144,7 @@ function Speeches({ play, progress }: Loaded) {
       {list.map(({ scene, line, words }) => (
         <li key={line.id}>
           <blockquote>{spoken(line)}</blockquote>
-          <p className="muted small">{words} words, in “{scene.title}”{line.page ? `, page ${line.page}` : ''}. {status(progress.get(line.id)) === 'solid' ? 'Solid.' : ''}</p>
+          <p className="muted small">{words} words, in “{called(play, scene)}”{line.page ? `, page ${line.page}` : ''}. {status(progress.get(line.id)) === 'solid' ? 'Solid.' : ''}</p>
           <div className="row">
             <StartDrill play={staged} lines={[{ scene, line }]} title="Build it up" mode="build" kind="main" keep>Build it up</StartDrill>
             <StartDrill play={staged} lines={[{ scene, line }]} title="From memory">Try it from memory</StartDrill>

@@ -32,7 +32,7 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
       // Finished and deleted notes go from the cast's phones too.
       binned: [...(play.binned ?? []), ...(play.notes ?? []).filter(n => n.done && !n.private).map(n => n.id)].slice(-1000),
       // Passed on by a castmate, it is still the director's copy of that day.
-      ...(play.received && play.view !== 'director' && play.copyAt !== undefined && (play.scriptAt ?? 0) <= play.copyAt && { updatedAt: play.copyAt }), received: undefined, copyAt: play.received ? play.copyAt : undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done).map(n => ({ ...n, own: undefined })) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
+      ...(play.received && play.view !== 'director' && play.copyAt !== undefined && (play.scriptAt ?? 0) <= play.copyAt && { updatedAt: play.copyAt }), received: undefined, copyAt: play.copyAt, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done).map(n => ({ ...n, own: undefined })) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
   })
   const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}`, json = JSON.stringify(file)
   if (!withAudio && !forCast) return { name: `${name}.play.json`, blob: new Blob([json], { type: 'application/json' }) }
@@ -140,7 +140,7 @@ const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = [], binned
   return all.length ? all : undefined
 }
 /** Only someone directing can delete a note. For an actor these are the director's, who may have put one back on the list since. */
-const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' || !mine.received ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !theirs.notes?.some(n => n.id === id)))
+const binnedAfter = (mine: Play, theirs: Play) => (mine.view === 'director' ? mine.binned : [...new Set([...(mine.binned ?? []), ...(theirs.binned ?? [])])].filter(id => !theirs.notes?.some(n => n.id === id && (mine.received || (n.changedAt ?? 0) > mine.updatedAt))))
 /** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
 const notesFromDirector = (mine: Play, theirs: Play) =>
   !mine.received || mine.view === 'director' ? joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done || !theirs.binned?.includes(n.id)), binnedAfter(mine, theirs))
@@ -274,8 +274,8 @@ export async function importFile(file: Blob, { onProgress, onWarning, onPart }: 
   const own = !!data.madeWith && !!mine && !had && (mine.received ? (mine.scriptAt ?? 0) > (mine.copyAt ?? 0) : basedOn !== undefined && (mine.scriptAt ?? 0) > basedOn && mine.scriptAt !== mine.copyAt)
   if (own && mine!.received && (data.play.scriptAt ?? 0) <= (mine!.copyAt ?? 0)) Object.assign(data.play, { scriptAt: Math.max(mine!.scriptAt!, data.play.updatedAt + 1), scenes: keepScript(mine!, data.play) })
   const play = !mine ? data.play : had ? (sounds.length ? voicesFrom(mine, data.play) : mine) : adopt && mine.received && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith, !!sounds.length)
-  if (data.madeWith && mine && !had && (!mine.received || ownCuts(mine, data.play)) && !sameScript(play, data.play)) onWarning?.('Your script was changed after this copy was made, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
-  else if (own && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy isn’t in it.')
+  if (data.madeWith && mine && !had && (mine.received ? ownCuts(mine, data.play) : data.play.scriptAt !== undefined && data.play.scriptAt !== mine.copyAt) && !sameScript(play, data.play)) onWarning?.('Your script was changed after this copy was made, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
+  else if (own && basedOn !== mine!.scriptAt && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy isn’t in it.')
   // Only good for telling which notes to drop from a copy already here.
   if (!mine && data.madeWith) delete play.binned
   // With no key here, the recordings in the file are all there is, so they have to be findable.

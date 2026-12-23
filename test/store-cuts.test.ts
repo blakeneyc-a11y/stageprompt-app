@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, isLine, spoken, type CastVoice, type LineProgress, type Play } from '../src/core/types'
-import { saveNote, setCut } from '../src/core/director'
+import { removeNote, saveNote, setCut } from '../src/core/director'
 import { exportPlay, importFile } from '../src/store/backup'
 import { audioKeys, clearAudio, deletePlay, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
 import { setKeys, setSettings, settingsFor } from '../src/store/settings'
@@ -117,4 +117,23 @@ it('the maker corrects a line while the director cuts one: the director keeps th
   expect(await opened(second)).toHaveLength(1); expect(await cutOf('l1')).toBe(true)
   await update(p => saveNote(p, { id: 'n', kind: 'acting', text: 'Slower', at: 1, item: 'l1' }), 4000); const back = await castFile()
   await fresh(); await savePlay(maker); expect(await opened(back)).toHaveLength(1)
+})
+
+for (const key of ['', 'k']) it(`the maker takes the director's cut, corrects a line and shares: nobody is told anything was lost (key "${key}")`, async () => {
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const m1 = await castFile(); let maker = (await getPlay('p1'))!
+  await fresh(key); await importFile(m1); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => setCut(p, 'l3', true), 3000); const d1 = await castFile(); const dir = (await getPlay('p1'))!
+  await fresh('k'); await savePlay(maker); expect(await opened(d1)).toEqual([]); await update(says('l2', 'Is that everything he wrote to us?'), 5000); const m2 = await castFile(); maker = (await getPlay('p1'))!
+  await fresh(key); await savePlay(dir); expect(await opened(m2)).toEqual([]); expect([await cutOf('l3'), await words('l2')]).toEqual([true, 'Is that everything he wrote to us?'])
+  // The director, not having opened that yet, sends only a note: the maker keeps the correction, and there is nothing to say.
+  await fresh(key); await savePlay(dir); await update(p => saveNote(p, note), 6000); const d2 = await castFile()
+  await fresh('k'); await savePlay(maker); expect(await opened(d2)).toEqual([]); expect(await words('l2')).toBe('Is that everything he wrote to us?')
+})
+for (const how of ['ticked off', 'deleted']) it(`the maker has two devices: a note the director ${how} stays gone on both`, async () => {
+  await savePlay(base({ updatedAt: 1000 })); const made = await castFile(), first = (await getPlay('p1'))!
+  await fresh(); await importFile(made); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => saveNote(saveNote(p, note), { ...note, id: 'n2' }), 2000); const d1 = await castFile()
+  await update(p => (how === 'deleted' ? removeNote(p, 'n1') : saveNote(p, { ...note, done: true })), 5000); const d2 = await castFile()
+  await fresh(); await savePlay(first); await importFile(d1); const phone1 = await own(); await importFile(d2); const phone2 = await own(), phone = (await getPlay('p1'))!
+  await fresh(); await importFile(phone1); await update(p => ({ ...p, me: ['c1'] }), 3000); await importFile(phone2); const ids = async () => (await getPlay('p1'))!.notes?.map(n => n.id)
+  expect(await ids()).toEqual(['n2']); const laptop = await own()
+  await fresh(); await savePlay(phone); await importFile(laptop); expect(await ids()).toEqual(['n2'])
 })

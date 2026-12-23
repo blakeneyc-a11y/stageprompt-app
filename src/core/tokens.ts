@@ -149,7 +149,7 @@ function pieces(t: string, at: number): Piece[] {
       raw = CASUAL.has(raw.replace(/'$/, '')) && /^'/.test(raw) ? raw.replace(/'$/, '') : CASUAL.has(raw.replace(/^'/, '')) && /'$/.test(raw) ? raw.replace(/^'/, '') : raw.replace(/^'|'$/g, '')
     }
     if (!raw) return
-    const front = /^'[^']+$/.test(w) && !raw.startsWith("'")
+    const front = /^'[^']/.test(w) && !w.endsWith("'") && !raw.startsWith("'")
     const next = found[i + 1]
     const stutter = stutters && next !== undefined && raw.length <= 2 && next.startsWith(raw)
     raw = (/^m{3,}$/.test(raw) ? 'mm' : raw.replace(/^o{3,}(?=h|f|$)/, 'oo')).replace(/(\p{L})\1{2,}/gu, '$1').replace(/^([oea])hh$/, '$1h')

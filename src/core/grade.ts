@@ -132,7 +132,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     const eCas = CASUAL.get(e.raw), hCas = CASUAL.get(h.raw)
     if (eCas && (eCas === h.raw || eCas === hCas || toTokens([{ t: eCas }])[0]?.key === h.key)) return ok
     // "'Ome", "'fore", "'cept": the front of the word left off.
-    if (e.front && h.raw.endsWith(e.raw) && /^(?:h|th|a|be|un|in|ex|al|re|de)$/.test(h.raw.slice(0, -e.raw.length))) return ok
+    if (e.front && h.raw.endsWith(e.raw) && /^(?:h|th|a|be|in|ex|al|un(?=less|til))$/.test(h.raw.slice(0, -e.raw.length))) return ok
     if (hCas && hCas === e.raw) return close(small(.2, 0))
     const wrong: Mark = { s: 'wrong', cost: Math.max(we, h.neg || e.neg ? 1.2 : wh * (h.closed ? .5 : .9)) + .01 }
     if (e.neg !== h.neg) return wrong
@@ -156,7 +156,7 @@ export function grade(expected: string, heard: string, opts: GradeOptions = {}):
     return { s: 'wrong', cost: wrong.cost - .009 * x }
   }
   const ids = (keys: string[]) => { const seen = new Map<string, number>(); return keys.map(k => seen.get(k) ?? (seen.set(k, seen.size), seen.size - 1)) }
-  const eId = ids(E.map(e => `${e.raw}|${e.name}|${e.stutter}|${e.filler}`)), hId = ids(H.map(h => `${h.raw}|${h.sym}|${h.stutter}|${h.twin}|${h.filler}`))
+  const eId = ids(E.map(e => `${e.raw}|${e.name}|${e.stutter}|${e.filler}|${e.front}`)), hId = ids(H.map(h => `${h.raw}|${h.sym}|${h.stutter}|${h.twin}|${h.filler}`))
   const memo: Mark[] = []
   const pair = (i: number, j: number): Mark => memo[eId[i] * m + hId[j]] ??= compare(E[i], H[j], wE[i], wH[j])
 

@@ -962,7 +962,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const lean = (l?: TextLine) => !!l?.italic && !isBracketed(l.text) && !/^[([]/.test(l.text) && !headingOf(l.text)
   for (const i of body) {
     let k = i + 1
-    const open = heads.get(i)!.rest ? !!lines[i].sings : style === 'above' && lean(lines[k]) && !lines[k].gap
+    const said = heads.get(i)!.rest.replace(/^[(\[][^)\]]*[)\]]\s*/, ''), open = heads.get(i)!.rest ? lines[i].sings !== undefined && lines[i].sings! <= lines[i].text.length - said.length + 1 : style === 'above' && lean(lines[k]) && !lines[k].gap
     if (!open) continue
     if (!heads.get(i)!.rest) { let e = k; while (e < span.to && !heads.has(e) && !lines[e].gap) e++; if (!lean(lines[e - 1])) continue }
     for (let end = 0; k < span.to && !heads.has(k) && lean(lines[k]) && !(lines[k].gap && looksLikeDirection(lines[k].text, namesUp)) && !(paras && looksLikeDirection(lines[k].text, namesUp)); k++) { if (lines[k].gap && Math.abs(lines[k].x - lines[k - 1].x) > 3) break; song.add(lines[k]); end++ }
@@ -1024,6 +1024,9 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const few = (f: (l: TextLine) => unknown) => rest.filter(f).length < Math.max(3, rest.length * 0.08)
   const rareBold = few(l => l.bold && !isBracketed(l.text) && l.text.length > 70), rareCentre = few(l => l.centred && l.text.length > 70)
   const hasScenes = lines.slice(span.from, span.to).some(l => headingOf(l.text)?.scene)
+  const plate = (l?: TextLine) => !!l && !l.italic && !!(l.bold || l.centred)
+  /** A title opens something: a name or a direction comes next. A sign or a telegram read aloud has the rest of the speech after it, a song its next line. */
+  const opensNext = (i: number) => { const n = lines[i + 1]; return (heard || !!para) && !(plate(lines[i - 1]) && !heads.has(i - 1)) && !!n && (heads.has(i + 1) || !!n.italic || /^[([]/.test(n.text) || looksLikeDirection(n.text, namesUp)) }
   const titled = (l: TextLine) => ((l.bold && rareBold) || (l.centred && rareCentre)) && (l.gap || paras) && !l.italic && l.text.length < 60 && !isBracketed(l.text) && !/[.,;…—-]$/.test(l.text) && !CUE.test(l.text)
   const spaced = body.filter(i => lines[i].gap).length > body.length * 0.7
   let para: Para | undefined, heard = false
@@ -1070,9 +1073,9 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
       speaking = undefined
       continue
     }
-    if (!head && !reply && speaking && !(para && unclosed(para.text)) && titled(l)) {
+    if (!head && !reply && speaking && !(para && unclosed(para.text)) && titled(l) && opensNext(i)) {
       flush()
-      items.push({ kind: hasScenes ? 'dir' : 'scene', text: l.text, page: l.page })
+      items.push({ kind: hasScenes || looksLikeDirection(l.text, namesUp) ? 'dir' : 'scene', text: l.text, page: l.page })
       speaking = undefined
       continue
     }

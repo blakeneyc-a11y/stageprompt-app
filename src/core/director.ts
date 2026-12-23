@@ -99,6 +99,9 @@ export function partSizes(play: Play): PartSize[] {
   }).sort((a, b) => b.words - a.words)
 }
 
+/** A section by name, with its act where another has the same name. */
+export const called = (play: Play, scene: Scene): string => (scene.act && play.scenes.some(s => s.id !== scene.id && s.title === scene.title) ? `${scene.act}, ${scene.title}` : scene.title)
+
 // ---- notes ----
 
 /** A note with the place it points at. A note whose line has gone belongs to its section, and then to the whole play. */
@@ -135,7 +138,7 @@ export function notesText(play: Play, person: Pick<Person, 'name' | 'ids'> | 'cr
   const out = [person === 'crew' ? `Lights and sound notes for ${play.title}` : `Notes for ${person.name}, ${play.title}`]
   let under: string | undefined
   for (const { note, scene, item } of list) {
-    const head = scene?.title ?? 'The whole play'
+    const head = scene ? called(play, scene) : 'The whole play'
     if (head !== under) out.push('', under = head)
     const where = item && [item.page && `Page ${item.page}`, `“${firstWords(item)}”`].filter(Boolean).join(', ')
     out.push(`• ${where ? `${where}: ` : ''}${note.text.trim()}${person !== 'crew' && !note.who?.length ? ' (for everyone)' : ''}`)

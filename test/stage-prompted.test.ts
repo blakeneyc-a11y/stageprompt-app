@@ -116,3 +116,21 @@ for (const mode of ['cues', 'build', 'run', 'offbook'] as const) for (const [one
   await h.say(w.slice(two).join(' ')); await tick()
   expect(h.attempts[0]).toEqual({ score: 100, prompted: true })
 })
+
+const TWO = () => { const a = L('ned', 'I took the lantern down to the water before it was light.'), b = L('ned', 'The boat had gone, and so had every oar we owned.'); return [L('ada', 'Where did you go?'), a, { id: 'd1', kind: 'dir' as const, text: 'He sits.' }, b, L('ada', 'I see.')] }
+it.each([
+  ['the second', 'I took the lantern down to the water before it was light. The boat had gone, line', 'and so had every oar we owned.', [false, true]],
+  ['the first', 'I took the lantern, line', 'down to the water before it was light. The boat had gone, and so had every oar we owned.', [true, false]],
+] as [string, string, string, boolean[]][])('two speeches in one go, prompted only in %s', async (_, one, two, prompted) => {
+  const h = hands(TWO(), { mode: 'offbook', help: 'hidden' } as Partial<Config>)
+  h.s.start(); await tick(); await h.end()
+  await h.say(one); for (let i = 0; i < 6 && !h.listening(); i++) await h.end()
+  await h.say(two); await tick()
+  expect(h.attempts).toEqual(prompted.map(p => ({ score: 100, prompted: p })))
+})
+it('two speeches in one go, prompted in both', async () => {
+  const h = hands(TWO(), { mode: 'offbook', help: 'hidden' } as Partial<Config>), mic = async () => { for (let i = 0; i < 6 && !h.listening(); i++) await h.end() }
+  h.s.start(); await tick(); await h.end()
+  await h.say('I took the lantern, line'); await mic(); await h.say('down to the water before it was light. The boat had gone, line'); await mic(); await h.say('and so had every oar we owned.'); await tick()
+  expect(h.attempts.map(a => a.prompted)).toEqual([true, true])
+})
