@@ -660,6 +660,19 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   // A direction that wraps just before a name: "(She crosses to / OWEN. He turns away." Nobody speaks inside a bracket or in the directions' own slant.
   const slanted = [...beside.keys()].filter(i => lines[i].italic).length > beside.size * 0.3
   const stops = new Map([...beside].map(([i, h]) => [i, lines[i].text.slice(h.label.length).trimStart()[0]])), colons = [...stops.values()].filter(c => c === ':').length > beside.size * 0.8
+  // "A. Right: here's what we do." is A talking, in a play where A keeps talking.
+  const said = (k: string) => [...beside.values()].filter(h => nameKey(h.label) === k).length
+  for (const [i, h] of beside) {
+    const m = /^(\p{Lu})\. ?(?=\p{Lu}\p{L}+$)/u.exec(h.label)
+    if (m && stops.get(i) === ':' && listed.exact(h.label) === undefined && said(m[1]) > 2 * said(nameKey(h.label))) beside.set(i, { label: m[1], rest: lines[i].text.slice(m[0].length) })
+  }
+  // "*LT. COLE goes out.*" where names end in a colon or a tab, or are bold: the stop is the title's, and the slant is a direction's.
+  const mark = (i: number) => /^ *([:.\t])/.exec(lines[i].text.slice(beside.get(i)!.label.length))?.[1]
+  const heads = [...beside.keys()].filter(i => !lines[i].italic), most = (n: number) => n > heads.length * 0.8
+  const ruled = most(heads.filter(i => /[:\t]/.test(mark(i) ?? '') || /^[^:\t]{1,40}[:\t]/.test(lines[i].text)).length), bolded = most(heads.filter(i => lines[i].lead).length)
+  const full = new Set(heads.filter(i => /[:\t]/.test(mark(i) ?? '')).map(i => beside.get(i)!.label))
+  const goesOn = (i: number) => { const t = lines[i].text, l = beside.get(i)!.label; return /^\. \p{Ll}/u.test(t.slice(l.length)) || [...full].some(n => n.length > l.length && t.startsWith(`${n} `)) }
+  if (!slanted && (ruled || bolded)) for (const i of [...beside.keys()]) if (!lines[i].lead && mark(i) === '.' && (lines[i].italic || goesOn(i))) beside.delete(i)
   let open = 0
   lines.forEach((l, i) => {
     // A bracket somebody forgot to close mustn't swallow the rest of the play.
@@ -1260,7 +1273,7 @@ const unclosed = (t: string) => (t.match(/[([]/g)?.length ?? 0) > (t.match(/[)\]
 /** "(She exits.)" is a direction of its own; "(softly)" belongs to the speech around it. */
 const standsAlone = (t: string, names: string[]) => /^[([]\s*\p{Lu}.*[.!]\s*[)\]]$/u.test(t) || mentions(t, names)
 /** "Mrs. Low" and "MRS LOW" are one name. */
-const noStops = (t: string) => t.replace(/\b(mr|mrs|ms|dr|st|prof|rev|capt|sgt)\./gi, '$1')
+const noStops = (t: string) => t.replace(/\b(mr|mrs|ms|dr|st|prof|rev|capt|sgt|det|lt|lieut|insp|supt|cpl|pvt|pte|cmdr|cdr|maj|col|gen|fr|sr|bro)\.(?=\s|$)/gi, '$1')
 const mentions = (t: string, names: string[]) => {
   const up = ` ${noStops(t).toUpperCase().replace(/[^\p{L}\d.]+/gu, ' ')} `
   return names.some(n => up.includes(` ${noStops(n).toUpperCase().replace(/[^\p{L}\d.]+/gu, ' ').trim()} `))

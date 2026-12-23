@@ -88,3 +88,13 @@ test('INT. and EXT. open a scene where names stand beside the speech', async () 
   expect(play.characters.map(c => c.name.toUpperCase())).toEqual(['TED', 'MAUREEN'])
   expect(play.scenes).toHaveLength(3)
 })
+test('"A. Right: …" is A talking', async () => {
+  const say = ['Right: here’s what we do.', 'Go on.', 'You hold the ladder.', 'And you?']
+  const text = 'SCENE ONE\n\n' + Array.from({ length: 16 }, (_, i) => `${'AB'[i % 2]}. ${i === 0 ? say[0] : say[1 + (i % 3)]}`).join('\n\n')
+  expect(outline((await quickRead({ text })).play)).toContain('a: Right: here’s what we do.')
+})
+test('a slanted direction that opens with a rank is nobody’s line (Word)', async () => {
+  const p = [par(run('SCENE ONE', 'b')), ...[...talk, ...talk].flatMap(([n, s], i) => [par(run(`${n === 'TED' ? 'LT. COLE' : n}: `), run(s)), ...(i % 5 === 2 ? [par(run('LT. COLE goes to the window.', 'i'))] : [])])]
+  const said = outline((await quickRead({ name: 'j.docx', bytes: makeDocx(p.join('')) })).play)
+  expect(said.filter(l => /goes to the window/.test(l) && !l.startsWith('['))).toEqual([])
+})
