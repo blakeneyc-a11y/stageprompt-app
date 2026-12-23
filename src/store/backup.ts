@@ -1,5 +1,6 @@
 /** Moving a play between devices: one file out, one file in. */
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
+import { keysFor } from '../voice/lineaudio'
 import { recordAttempt, relearn, reworded } from '../core/practice'
 import { isLine, spoken, type Attempt, type CastVoice, type Character, type DirectorNote, type Item, type LineProgress, type Play } from '../core/types'
 import { audioKeys, getStoredAudio, getPlay, getProgress, putAudio, savePlay, saveProgress } from './db'
@@ -27,7 +28,7 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
   // Built from the same whitelist that guards imports, so nothing private can ride along.
   const file: PlayFile = cleanFile({
     format: 'offbook-play', version: 1,
-    ...(forCast ? { play: { ...play, me: undefined, view: undefined, binned: undefined, received: undefined, copyAt: undefined, scriptAt: undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
+    ...(forCast ? { play: { ...play, me: undefined, view: undefined, binned: undefined, received: undefined, copyAt: undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
   })
   const name = `${fileName(play.title)}${forCast ? ' for the cast' : ''}`, json = JSON.stringify(file)
   if (!withAudio && !forCast) return { name: `${name}.play.json`, blob: new Blob([json], { type: 'application/json' }) }
@@ -134,21 +135,26 @@ const joinNotes = (first: DirectorNote[] = [], rest: DirectorNote[] = [], binned
 }
 /** A copy for the cast never holds the director's private or finished notes, so opening one mustn't lose them here. */
 const notesFromDirector = (mine: Play, theirs: Play) =>
-  mine.view === 'director' || !mine.received ? joinNotes(mine.notes, theirs.notes, mine.binned) : joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done))
-/** Acting notes written on one device and not yet on the other were paid for once. */
-const keepActing = (other?: Play) => {
+  !mine.received ? joinNotes(mine.notes, theirs.notes, mine.binned)
+    // Someone helping the director adds and ticks off their own, but the director's wording is the one that counts.
+    : mine.view === 'director' ? joinNotes(theirs.notes?.filter(n => !mine.notes?.some(m => m.id === n.id && m.done)), mine.notes, mine.binned) : joinNotes(theirs.notes, mine.notes?.filter(n => n.private || n.done))
+/** Acting notes written on one device and not yet on the other were paid for once. The later one stands where both have one. */
+const keepActing = (other: Play, later: boolean) => {
   const by = new Map(other?.scenes.flatMap(s => s.items).filter(isLine).filter(l => l.acting).map(l => [l.id, l]))
-  return (i: Item): Item => { const o = isLine(i) && !i.acting ? by.get(i.id) : undefined; return o && isLine(i) && spoken(o) === spoken(i) ? { ...i, acting: o.acting, ...(o.take && !i.take && { take: o.take }) } : i }
+  return (i: Item): Item => { const o = isLine(i) && (later || !i.acting) ? by.get(i.id) : undefined; return o && isLine(i) && spoken(o) === spoken(i) ? { ...i, acting: o.acting, ...known('take', (later ? o.take ?? i.take : i.take ?? o.take)) } : i }
 }
 const keepPace = (mine?: { pace?: number }, theirs?: { pace?: number }) => known('pace', mine?.pace ?? theirs?.pace)
-const keepLook = (first?: Character, second?: Character) => known('look', first?.look ?? second?.look)
+/** The mouth somebody made, colour and all. */
+const keepLook = (first?: Character, second?: Character) => ({ ...known('look', first?.look ?? second?.look), ...known('colour', first?.colour ?? second?.colour) })
 
 /** The more recently edited script wins, or the director's when this one came from the director too; a voice chosen by hand on either side is kept.
  * Otherwise this device's voices stay, since their audio is already here. */
 export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play {
   const newer = theirs.updatedAt >= mine.updatedAt ? theirs : mine, taken = fromDirector && mine.received
   // A mouth changed on the laptop shouldn't undo a line put right on the phone, so it goes by when the script was changed, where that is known.
-  const base = taken ? theirs : (theirs.scriptAt ?? 0) === (mine.scriptAt ?? 0) ? newer : (theirs.scriptAt ?? 0) > (mine.scriptAt ?? 0) ? theirs : mine, other = base === mine ? theirs : mine
+  // Between an actor's own devices, the one with the director's later copy.
+  const ahead = (!fromDirector && (theirs.copyAt ?? 0) - (mine.copyAt ?? 0)) || (theirs.scriptAt ?? 0) - (mine.scriptAt ?? 0)
+  const base = taken || ahead > 0 ? theirs : ahead < 0 ? mine : newer, other = base === mine ? theirs : mine, older = newer === mine ? theirs : mine
   // Between someone's own devices the newer speed stands. The director's choice doesn't replace theirs.
   const speed = (m?: { pace?: number }, t?: { pace?: number }) => ({ pace: undefined, ...(fromDirector ? keepPace(m, t) : known('pace', (newer === mine ? m ?? t : t ?? m)?.pace)) })
   const voice = (m?: CastVoice, t?: CastVoice) => (taken ? directorsVoice(m, t) : handPicked(m, t, !fromDirector && newer === theirs ? 'theirs' : undefined))
@@ -156,20 +162,23 @@ export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play
   const byId = (p: Play) => new Map(p.characters.map(c => [c.id, c]))
   const a = byId(mine), b = byId(theirs)
   const me = [mine.me, theirs.me].map(ids => ids?.filter(id => base.characters.some(c => c.id === id))).find(ids => ids?.length)
-  return {
+  const merged: Play = {
     ...base,
-    characters: base.characters.map(c => ({ ...c, ...voice(a.get(c.id)?.voice, b.get(c.id)?.voice), ...(!fromDirector && newer === theirs ? keepLook(b.get(c.id), a.get(c.id)) : keepLook(a.get(c.id), b.get(c.id))), ...speed(a.get(c.id), b.get(c.id)), ...known('bio', c.bio ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
+    characters: base.characters.map(c => ({ ...c, ...voice(a.get(c.id)?.voice, b.get(c.id)?.voice), ...(!fromDirector && newer === theirs ? keepLook(b.get(c.id), a.get(c.id)) : keepLook(a.get(c.id), b.get(c.id))), ...speed(a.get(c.id), b.get(c.id)), ...known('bio', (taken ? c.bio : byId(newer).get(c.id)?.bio) ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
     // Written up on one device and not yet on the other: it was paid for once.
-    scenes: base.scenes.map(s => ({ ...s, items: s.items.map(keepActing(other)), ...known('views', s.views ?? other.scenes.find(x => x.id === s.id)?.views) })),
+    scenes: base.scenes.map(s => ({ ...s, items: s.items.map(keepActing(other, !fromDirector && other === newer)), ...known('views', s.views ?? other.scenes.find(x => x.id === s.id)?.views) })),
     narrator: { brief: base.narrator.brief, ...voice(mine.narrator.voice, theirs.narrator.voice), ...speed(mine.narrator, theirs.narrator) },
     ...(me && { me }),
     view: mine.view,
     // Whoever made the play here has recordings of their own to go on using.
-    madeWith: undefined, ...known('madeWith', fromDirector && mine.received ? theirs.madeWith : mine.madeWith), received: undefined, ...known('received', mine.received), copyAt: undefined, ...known('copyAt', taken ? theirs.copyAt : mine.copyAt),
+    madeWith: undefined, ...known('madeWith', fromDirector && mine.received ? theirs.madeWith : mine.madeWith), received: undefined, ...known('received', mine.received), copyAt: undefined, ...known('copyAt', taken ? theirs.copyAt : !mine.received ? mine.copyAt : base.copyAt),
     ...(gone.length && { binned: gone }),
-    notes: fromDirector ? notesFromDirector(mine, theirs) : joinNotes(base.notes, other.notes, gone),
-    createdAt: Math.min(mine.createdAt, theirs.createdAt), updatedAt: Math.max(mine.updatedAt, theirs.updatedAt),
+    notes: fromDirector ? notesFromDirector(mine, theirs) : joinNotes(newer.notes, older.notes, gone),
+    createdAt: Math.min(mine.createdAt, theirs.createdAt), updatedAt: newer.updatedAt,
   }
+  // Neither copy as it was, so it is a new one. Whoever has the old one would otherwise be told there is nothing new in it.
+  const said = (p: Play) => JSON.stringify([p.title, p.scenes, p.characters, p.narrator, p.notes])
+  return said(merged) === said(newer) ? merged : { ...merged, updatedAt: newer.updatedAt + 1 }
 }
 
 const sameTry = (a: Attempt) => `${a.at}|${a.mode}|${a.score}|${a.said}`
@@ -199,6 +208,8 @@ export type ImportOptions = {
   onProgress?: (done: number, total: number) => void
   /** Something they should know, though the play is in. */
   onWarning?: (message: string) => void
+  /** Whose part a play new to this device came with. It may be whoever sent it, so it isn't kept. */
+  onPart?: (names: string[]) => void
 }
 
 /** Told by what is inside, because mail and phones rename things. A Word file is a zip too. */
@@ -212,7 +223,7 @@ export async function isPlayFile(file: Blob): Promise<boolean> {
   return /^\s*\{[\s\S]{0,200}"offbook-play"/.test(await file.slice(0, 400).text())
 }
 
-export async function importFile(file: Blob, { onProgress, onWarning }: ImportOptions = {}): Promise<Play> {
+export async function importFile(file: Blob, { onProgress, onWarning, onPart }: ImportOptions = {}): Promise<Play> {
   if (file.size > MAX_ZIP) throw new PlayFileError(TOO_BIG)
   if (!file.size) throw new PlayFileError('This file is empty.')
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -237,6 +248,17 @@ export async function importFile(file: Blob, { onProgress, onWarning }: ImportOp
   const play = !mine ? data.play : had ? mine : adopt && mine.received && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith)
   // With no key here, the recordings in the file are all there is, so they have to be findable.
   if (sounds.length && !getKeys().elevenlabs && !play.madeWith && data.play.madeWith) play.madeWith = data.play.madeWith
+  if (!mine && play.me) {
+    onPart?.(play.characters.filter(c => play.me!.includes(c.id)).map(c => c.name))
+    delete play.me
+  }
+  const have = await audioKeys()
+  // Recordings can be made again another way without a word of the play changing. Whichever way finds more of them on this device is the one to use.
+  if (mine && sounds.length && data.play.madeWith) {
+    const here = new Set([...have, ...sounds.map(s => s.key)]), short = (madeWith?: Play['madeWith']) => [...keysFor(play, settingsFor({ madeWith }))].filter(k => !here.has(k)).length
+    const now = short(play.madeWith), then = short(data.play.madeWith), later = data.madeWith ? play.received && data.play.updatedAt === play.copyAt : play.madeWith && data.play.updatedAt >= mine.updatedAt
+    if (then < now || (then === now && later)) play.madeWith = data.play.madeWith
+  }
   const progress = await getProgress(play.id)
   await savePlay(play)
   // Marks earned on other words don't count for these: neither this device's, nor the file's.
@@ -246,7 +268,6 @@ export async function importFile(file: Blob, { onProgress, onWarning }: ImportOp
   await saveProgress(play.id, [...now.values()])
   if (adopt) setSettings({ readDirections: adopt.readDirections })
 
-  const have = await audioKeys()
   const todo = sounds.filter(s => !have.has(s.key))
   if (data.madeWith && !sounds.length) onWarning?.('This file came without the recorded voices. If you unzipped it, add the original file instead.')
   let done = 0

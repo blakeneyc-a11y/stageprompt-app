@@ -46,10 +46,11 @@ function Stage({ b }: { b: Booking }) {
   useEffect(() => {
     let live = true
     getProgress(b.play.id).then(p => { progress.current = p }).catch(() => {}).finally(() => { if (live) session.start() })
-    whenInterrupted(() => session.pause())
     // Recorded voices carry on with the screen locked, so just listening needn't stop. A microphone does stop, and so does the device's own voice.
     let recorded = b.mode === 'listen' && !!voiceKit()
     if (b.mode === 'listen' && !recorded) audioKeys().then(have => { recorded = planScene(b.scene.items, b.play, b.settings, { includeMe: !b.gap }).every(p => have.has(p.key)) }, () => {})
+    // Behind a locked screen only recorded voices can go on by themselves.
+    whenInterrupted(() => session.pause(), () => { if (!document.hidden || recorded) session.resume() })
     const hide = () => { if (document.hidden && !recorded) session.pause() }
     document.addEventListener('visibilitychange', hide)
     return () => { live = false; whenInterrupted(); document.removeEventListener('visibilitychange', hide); session.stop(); if (getBooking() === b) clearBooking() }

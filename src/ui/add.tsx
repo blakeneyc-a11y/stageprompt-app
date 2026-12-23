@@ -3,7 +3,7 @@ import { countWords } from '../core/practice'
 import type { Play } from '../core/types'
 import { importFile, isPlayFile } from '../store/backup'
 import { keepStorage, listPlays, savePlay } from '../store/db'
-import { myParts, named, Who } from './cast'
+import { named, Who } from './cast'
 import { go, importer, playPath, plural, useKeys, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note } from './kit'
 import { Mouth } from './mouth'
@@ -41,15 +41,14 @@ export function Add() {
       if (await isPlayFile(file) || /\.(offbook|json|zip|play)$/i.test(file.name)) {
         setStep({ at: 'reading', message: 'Opening your play', fraction: .5 })
         const before = new Set((await listPlays()).map(p => p.id))
-        let warned = false
+        let warned = false, was = ''
         const play = await importFile(file, {
           onProgress: (done, total) => { if (total > 40) setStep({ at: 'reading', message: 'Unpacking the voices', fraction: done / total }) },
+          onPart: names => { was = named(names) },
           onWarning: w => { warned = true; setProblem(w) },
         })
         void keepStorage()
-        // The part in a new arrival may be whoever sent it, so it's never taken for granted.
-        const fresh = !before.has(play.id), was = named(myParts(play).map(c => c.name))
-        if (fresh && play.me) { delete play.me; await savePlay(play) }
+        const fresh = !before.has(play.id)
         if (!here.current) return
         if (fresh || (!play.me?.length && play.view !== 'director')) return setStep({ at: 'who', play, warnings: [], was })
         return warned ? setStep({ at: 'opened', play }) : go(playPath(play.id), true)

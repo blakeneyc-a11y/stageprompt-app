@@ -116,7 +116,7 @@ export function Study({ play, update }: { play: Play; update: Update }) {
   }
   return (
     <Note>
-      {at !== undefined ? <><p>Claude is reading the play as each character in turn.</p><Bar pct={at * 100} label="Writing character notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
+      {at !== undefined ? <><p>Claude is reading the play as each character in turn. Stay on this page until it’s done.</p><Bar pct={at * 100} label="Writing character notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
         <><p><b>{left.bios >= cast ? (play.view === 'director' ? 'Want notes on the characters?' : 'Want to know who you’re playing?') : 'Some character notes are missing.'}</b> Claude can read the whole script and write up everyone’s background and what they want, with each section told from every character’s side. It’s optional, and comes to about ${estimateStudy(play).toFixed(2)} on your Anthropic account.</p>
           <div className="row">{keys.anthropic ? <Btn kind="main" onClick={() => void run()}>Write the character notes</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
       )}

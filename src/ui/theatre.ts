@@ -5,9 +5,9 @@ import { createListener, pickEngine, type Listener } from '../voice/listen'
 import { createPlayer } from '../voice/player'
 import { readRoute, voiceKit } from './hooks'
 
-let interrupted: (() => void) | undefined
-export const player = createPlayer({ onInterrupted: () => interrupted?.() })
-export const whenInterrupted = (f?: () => void) => { interrupted = f }
+let interrupted: (() => void) | undefined, resumed: (() => void) | undefined
+export const player = createPlayer({ onInterrupted: () => interrupted?.(), onResumed: () => resumed?.() })
+export const whenInterrupted = (f?: () => void, back?: () => void) => { interrupted = f; resumed = back }
 
 export type Booking = Config & { from: number; /** Started by a director: notes can be made along the way. */ directing?: boolean; /** Build only: the step to start on, for the session. */ step?: number; listener?: Listener; title: string; /** The page it was started from, to go back to. */ home?: string; /** Where to remember how far they got: see resume.ts. Left out for drills made up on the spot. */ place?: string }
 export type Request = Omit<Booking, 'listener' | 'from' | 'home'> & { from?: number }

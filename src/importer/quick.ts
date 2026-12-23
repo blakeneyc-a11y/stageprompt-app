@@ -136,7 +136,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   })
   for (const r of runs) {
     // Scenes that are only numbered begin after somebody has finished speaking. Pages turn anywhere.
-    if (r.length >= 3 && even(r.map(x => x.i)) && (r.some(x => x.i > 0 && !/[.!?…)\]”"’'—-]$/.test(lines[x.i - 1].text)) || r.filter(x => !lines[x.i].gap).length > r.length / 2)) for (const x of r) drop.add(x.i)
+    if (r.length >= 3 && even(r.map(x => x.i)) && !r.some(x => lines[x.i].bold || lines[x.i].centred) && (r.some((x, k) => k > 0 && !/[.!?…)\]”"’'—-]$/.test(lines[x.i - 1].text)) || r.filter(x => !lines[x.i].gap).length > r.length / 2)) for (const x of r) drop.add(x.i)
   }
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
   lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
@@ -145,7 +145,7 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
     // The title itself may stand at the top as well.
     const is = all[1] - all[0] < 12 ? all.slice(1) : all
     const beside = is.filter(i => drop.has(i - 1) || drop.has(i + 1)).length
-    if ((is.length >= 3 && beside >= is.length * 0.8) || (is.length >= 3 && even(is, 0.2) && is.length * median(is.slice(1).map((x, k) => x - is[k])) > lines.length * 0.6 && !/[.!?…,;:”"’'—-]$/.test(lines[is[0]].text) && !headBeside(lines[is[0]]))) heads.push(is)
+    if ((is.length >= 3 && beside >= is.length * 0.8) || (is.length >= 3 && even(is, 0.2) && is.length * median(is.slice(1).map((x, k) => x - is[k])) > lines.length * 0.6 && !/[.!?…,;:”"’'—-]$/.test(lines[is[0]].text) && !headBeside(lines[is[0]]) && !headAlone(lines[is[0]]) && !isBracketed(lines[is[0]].text))) heads.push(is)
   }
   // One head, or one for each side of the book. More than that is a script that repeats itself.
   if (heads.length <= 2) for (const is of heads) for (const i of is) drop.add(i)
@@ -192,7 +192,7 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
   if (print && celled.length >= 8 && celled.length > inMargin.length * 0.4) {
     const wide = (t: string) => [...t].reduce((n, c) => n + (/\p{Lu}/u.test(c) ? 1.45 : /\p{L}|\d/u.test(c) ? 1 : 0.6), 0), times = new Map<string, number>(), fits = new Map<TextLine, { t: string; off: number }[]>()
     for (const l of inMargin) {
-      if (l.cells && (l.text.includes('\t') || celled.includes(l))) continue
+      if ((l.cells && (l.text.includes('\t') || celled.includes(l))) || /^[^:]{2,30}:/.test(l.text)) continue
       const unit = (l.right! - l.x) / wide(l.text), words = l.text.split(' ')
       const could = [1, 2, 3, 4].filter(n => n < words.length).map(n => words.slice(0, n).join(' ')).map(t => ({ t, off: Math.abs(wide(t) * unit - (column - margin)) })).filter(x => x.off < (column - margin) * 0.25 && re(CAPS_NAME, '').test(x.t) || re(PLAIN_NAME, '').test(x.t) && x.off < (column - margin) * 0.25)
       for (const { t } of could) times.set(t, (times.get(t) ?? 0) + 1)
@@ -277,7 +277,7 @@ const ENTRY = /^((?:\p{Lu}[\p{L}.'’]*|of|the|and|de|&)(?:[ -](?:\p{Lu}[\p{L}.'
 
 function castList(lines: TextLine[]): Front {
   const out: Front = { entries: [], lines: new Set(), doubling: [] }
-  const at = lines.findIndex(l => isCastHeading(l.text) && /^\W*\p{Lu}/u.test(l.text) && !/[.!?,;]\W*$/.test(l.text))
+  const at = lines.findIndex(l => isCastHeading(l.text) && /^\W*\p{Lu}/u.test(l.text) && (!/[.!?,;]\W*$/.test(l.text) || (/\.\W*$/.test(l.text) && (l.text === l.text.toUpperCase() || /personae|(?:of|in) the play/i.test(l.text)))))
   if (at < 0 || at > lines.length * 0.4 + 40) return out
   out.lines.add(at)
   const known = (n: string) => out.entries.find(e => nameKey(e.name) === nameKey(n))
@@ -293,6 +293,9 @@ function castList(lines: TextLine[]): Front {
   for (; i < Math.min(lines.length, at + 90); i++) {
     const t = lines[i].text
     if (headingOf(t) || isSettingHeading(t)) break
+    // "VANYA. Is it still raining?" The list ran straight into the play.
+    const opens = lines[i].gap && out.entries.length > 1 ? headAlone(lines[i]) ?? headBeside(lines[i]) : undefined
+    if (opens && out.entries.some(e => !e.passing && nameKey(e.name) === nameKey(opens.label)) && (/^[^\t]{1,40}\./.test(t) || t === opens.label)) break
     // "ACTOR FOUR plays the Inspector and the Baker"
     const does = HIRED_PLAYS.exec(t)
     if (does) { out.doubling.push({ label: does[1], names: partsOf(does[2]) }); passing.push(...partsOf(does[2])); over = undefined; out.lines.add(i); continue }
@@ -340,7 +343,7 @@ function castList(lines: TextLine[]): Front {
     } else if (last && t.length < 400) {
       const usual = out.entries.filter(e => e.description).length > 1
       // A paragraph of its own is a note or the play's first direction, unless descriptions here are set that way.
-      if (lines[i].gap && usual && !opensDoubling(t) && (!last.description || /[.!?)]$/.test(last.description) || /^[([]/.test(t))) {
+      if (lines[i].gap && usual && !opensDoubling(t) && (!last.description || /[.!?)]$/.test(last.description) || /^[([]/.test(t) || (/^\p{Lu}.{20,}[.!?]$/u.test(t) && !out.entries.some(e => /[.!?]$/.test(e.description ?? ''))))) {
         const goesOn = lines.slice(i + 1, i + 6).some(l => l.gap && ENTRY.exec(l.text)?.[2] && !/^[^,;(\t–—-]*[:.]/.test(l.text) && !headingOf(l.text))
         if (!goesOn) break
       }
@@ -500,19 +503,19 @@ type Layout = {
 }
 
 const TITLE = '(?:Mr|Mrs|Ms|Miss|Dr|St|Sir|Lady|Lord|Prof|Rev|Capt|Sgt|MR|MRS|MS|MISS|DR|ST|SIR|LADY|LORD|PROF|REV|CAPT|SGT)\\.?\\s+'
-const CAPS_WORD = "[\\p{Lu}\\d][\\p{Lu}\\d'’\\-]*"
+const CAPS_WORD = "(?:(?:\\p{Lu}\\.){2,}|(?:\\p{Lu}\\.)+\\p{Lu}(?![\\p{L}])|[\\p{Lu}\\d#][\\p{Lu}\\d'’\\-]*)"
 // A tab is where a column ends, so no name runs across one. "1. WITCH" is a name with a number.
 const CAPS_NAME = `(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD})(?:(?: *\\.? *[&,/+] *| +(?:and +|with +|AND +)?)(?:\\d{1,2}\\. ?(?=\\p{Lu}{3}))?(?:${TITLE})?(?:${CAPS_WORD}|Mc${CAPS_WORD}|of|the|OF|THE)){0,7}`
-const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *& *| +(?:and +)?)(?:\\p{Lu}[\\p{L}'’\\-]*|\\d+)){0,2}`
+const PLAIN_NAME = `(?:${TITLE})?\\p{Lu}[\\p{L}'’\\-]+(?:(?: *& *| +(?:and +)?)(?:\\p{Lu}[\\p{L}'’\\-]*|#?\\d+)){0,2}`
 const ASIDE = '(?:\\s*([(\\[][^)\\]]{0,160}[)\\]]))?'
-const re = (name: string, tail: string) => new RegExp(`^(${name})\\.?${ASIDE}${tail}$`, 'u')
+const re = (name: string, tail: string) => new RegExp(`^(${name})(?:\\.?|,(?= \\[))${ASIDE}${tail}$`, 'u')
 const CAPS_ALONE = re(CAPS_NAME, '\\s*[:.]?(?:\\s*\\^)?')
 const PLAIN_ALONE = re(PLAIN_NAME, '\\s*:')
 const CAPS_BESIDE = re(CAPS_NAME, '(?:\\t|\\s*[:.;](?!\\.)\\s*(?:--|[-–—])?|\\s*\\.?\\s*(?:[–—]|--)|\\s+-(?=\\s)|(?<=[)\\]])\\s)\\s*(\\S.*)')
 const PLAIN_BESIDE = re(PLAIN_NAME, '(?:\\t|\\s*([:.])(?!\\.)\\s*(?:--|[-–—])?)\\s*(\\S.*)')
 
 /** Something to say, or a silence printed as "…". Not the end of a direction: "[Enter Ann and\nTom.]" */
-const SAYS = /[\p{L}\d]|\.{2,}|[…?!]/u
+const SAYS = /[\p{L}\d]|\.{2,}|[…?!]|^\W*(?:[–—-]|\. \.)\W*$/u
 /** "SOUND: A DOOR." and "MUSIC: UP AND UNDER." are cues for the crew, whatever the layout. */
 const CUE = /^(?:SOUNDS?|MUSIC|FX|F\/X|SFX|GRAMS|LX|ATMOS|LIGHTS?|LIGHTING|SOUND EFFECTS?|EFFECTS?)\s*[:.–—-]\s*\S/
 /** Parts for a crowd: often they sing one line and are gone. */
@@ -522,6 +525,7 @@ const NOT_NAMES = new Set(('YES NO OH AH WELL NOW THEN HERE THERE GOOD FINE RIGH
   'HELLO GOODBYE GOD CHRIST JESUS DAMN PERHAPS MAYBE REALLY TRUE TIME PLACE SETTING SCENE ACT NOTE NOTES TITLE AUTHOR CREDIT PAUSE SILENCE BEAT BLACKOUT CURTAIN MUSIC SOUND LIGHTS LIGHT CUT FADE ENTER EXIT EXEUNT ' +
   'END THE A AN AND BUT SO IF I IT HE SHE THEY WE YOU THIS THAT TODAY TOMORROW YESTERDAY INTERMISSION INTERVAL CHARACTERS CAST CONTINUED MORE').split(' '))
 
+const SOFT = new Set('HE SHE I YOU WE THEY GOD CHRIST JESUS TIME AUTHOR WHO SILENCE LIGHT'.split(' '))
 /** Characters called A and B are common enough, but one letter is only believed when it keeps coming back. */
 const isLetter = (label: string) => /^\p{Lu}$/u.test(nameKey(label)) && nameKey(label) !== 'I'
 
@@ -529,8 +533,9 @@ function labelOk(label: string) {
   const k = nameKey(label)
   if (isLetter(label)) return true
   if (splitLabel(label).length > 1 && splitLabel(label).every(isLetter)) return true
+  if (/^(?:\p{Lu} )+\p{Lu}$/u.test(k) && /^(?:\p{Lu}\.){2}/u.test(label.trim() + '.')) return true
   if (!k || !/\p{L}{2}|\d/u.test(k) || k.length > 60) return false
-  if (NOT_NAMES.has(k) || headingOf(label) || isBreak(label) || isEnding(label) || isCastHeading(label) || isSettingHeading(label)) return false
+  if ((NOT_NAMES.has(k) && !SOFT.has(k)) || headingOf(label) || isBreak(label) || isEnding(label) || isCastHeading(label) || isSettingHeading(label)) return false
   return !/^(?:CUT|FADE|DISSOLVE|SMASH|MATCH) (?:TO|IN|OUT)\b/.test(k)
 }
 
@@ -560,7 +565,7 @@ function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
 }
 
 /** The stop after "MRS." ends the title, not the name. */
-const onlyTitle = (label: string, text: string) => new RegExp(`(?:^|\\s)${TITLE}$`, 'u').test(`${label} `) && text[label.length] === '.'
+const onlyTitle = (label: string, text: string) => /(?:^|\s)(?:Mr|Mrs|Ms|Dr|St|Prof|Rev|Capt|Sgt)$/i.test(label) && text[label.length] === '.'
 const CONT = /[([]\s*cont(?:[’'`]?d|inue[ds]?|inuing|\.)?\s*[)\]]/i
 /** "(CONT'D)" and "(V.O.)" are for the crew, not for someone learning the line. */
 const realAside = (a?: string) => (a && !CONT.test(a) && !/^[([]\s*(?:more|v\.?\s?o\.?|o\.?\s?[sc]\.?)\s*[)\]]$/i.test(a) ? a : undefined)
@@ -571,7 +576,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   lines.forEach((l, i) => {
     if (front.lines.has(i)) return
     const a = headAlone(l), next = lines[i + 1]
-    if (a && next && !headingOf(next.text)) above.set(i, a)
+    if (a && next && !headingOf(next.text) && !(i < 12 && lines.slice(i + 1, i + 5).some(x => BY.test(x.text) && x.text.length < 70)) && !(front.lines.size && i < Math.min(...front.lines))) above.set(i, a)
     if (a) return
     const b = headBeside(l)
     if (b) beside.set(i, b)
@@ -587,6 +592,8 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   const often = [...letters.values()].filter(n => n >= 4).length > 1
   const lettered = (h: Head) => splitLabel(h.label).filter(isLetter).every(p => listed.exact(p) !== undefined || (often && letters.get(nameKey(p))! >= 2))
   for (const heads of [above, beside]) for (const [i, h] of heads) if (!lettered(h)) heads.delete(i)
+
+  for (const heads of [above, beside]) { const n = tally(heads); for (const [i, h] of heads) if (splitLabel(h.label).some(p => SOFT.has(nameKey(p)) && n.get(nameKey(p))! < 4 && listed.exact(p) === undefined)) heads.delete(i) }
 
   // "Yes. I know." and "Jack. I know." have the same shape: names come back again and again,
   // and open a good share of all the paragraphs.
@@ -665,7 +672,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   // A few speeches set the other way still count when the name is one we know well.
   const heard = (h: Head) => { const all = splitLabel(h.label); return all.length > 0 && all.every(p => names.exact(p) !== undefined) }
   for (const [i, h] of other)
-    if (!main.has(i) && heard(h) && (style === 'beside' || /^[^\t.]{2,40}:/.test(lines[i].text))) main.set(i, h)
+    if (!main.has(i) && heard(h) && (style === 'beside' || /^[^\t.]{2,40}[:\t]/.test(lines[i].text))) main.set(i, h)
   const seen: number[] = []
   for (const h of main.values()) for (const p of splitLabel(h.label)) {
     const i = names.find(p)?.index
@@ -742,7 +749,7 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
     // A listed name that heads its own speeches is not also somebody else's.
     const own = ks.map(k => listed.exact(k)).find(i => i !== undefined)
     const entry = own !== undefined ? { index: own } : ks.map(k => listed.find(k)).find(h => h && !h.guess && !taken.has(h.index))
-    const titled = titledForm(ks[0], lines)
+    const titled = titledForm(ks[0], lines, k => count.has(k) && !ks.includes(k))
     if (titled && !entry && !(printed.has(ks[0]) && abbreviates(ks[0], printed.get(ks[0])!))) return { name: displayName(titled), aliases: ks.map(displayName) }
     const common = ks.filter(k => count.get(k)! * 8 >= Math.max(...ks.map(x => count.get(x)!)) || listed.exact(k) !== undefined)
     const best = printed.get(ks[0]) ?? (common.length ? common : ks).reduce((a, b) => (b.length > a.length ? b : a))
@@ -768,7 +775,7 @@ const dotted = (key: string, lines: TextLine[]) => lines.some(l => l.text.starts
 function monologue(source: Source): QuickItems | undefined {
   let kept = source.paged ? withoutFurniture(source.lines.map(tidyLine), true) : withoutFurniture(withoutPastedPages(source.lines.map(tidyLine)), false)
   // "THE LAMP / by Joan Teller" is not the first thing said.
-  const by = kept.slice(0, 12).findIndex(l => BY.test(l.text) && l.text.length < 70), front = findTitle(kept.slice(0, by + 1), true)
+  const by = kept.slice(0, 12).findIndex((l, i) => i < 5 && BY.test(l.text) && l.text.length < 70 && /\bby(?:[\s:]+\p{Lu}|\s*:?$)/iu.test(l.text) && /\b[Bb][Yy](?:[\s:]+\p{Lu}|\s*:?$)/u.test(l.text) && kept.slice(0, i).every(x => x.text.length < 60 && !/[.,;]$/.test(x.text))), front = findTitle(kept.slice(0, by + 1), true)
   if (by >= 0) kept = kept.slice(by + 1)
   // One person, named once: "ELSIE. You'll have to forgive the smell."
   const heads = kept.slice(0, 12).flatMap(l => { const h = headBeside(l); return h && h.label === h.label.toUpperCase() && !isLetter(h.label) ? [{ l, h }] : [] }), only = heads.length === 1 ? heads[0] : undefined
@@ -791,7 +798,7 @@ function monologue(source: Source): QuickItems | undefined {
 const sameTitleOnly = (a: string, b: string) => coreName(nameKey(a)) === coreName(nameKey(b))
 
 /** HOBBS in the headings, MR. HOBBS in the directions: the fuller form casts better. */
-function titledForm(key: string, lines: TextLine[]): string | undefined {
+function titledForm(key: string, lines: TextLine[], taken: (k: string) => boolean): string | undefined {
   const core = coreName(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const found = new Map<string, number>()
   const r = new RegExp(`\\b((?:MR|MRS|MS|MISS|DR|SIR|LADY|LORD|CAPTAIN|CAPT|COLONEL|INSPECTOR|SERGEANT|AUNT|UNCLE|FATHER|SISTER)\\.?) ${core}\\b`, 'g')
@@ -799,7 +806,7 @@ function titledForm(key: string, lines: TextLine[]): string | undefined {
   const forms = [...found].sort((a, b) => b[1] - a[1])
   const titles = new Set(forms.map(([f]) => f.replace(/\./g, '').split(' ')[0]))
   // MR SMITH and MRS SMITH are two people, so a bare SMITH stays bare.
-  return titles.size === 1 && forms[0][1] >= 2 ? forms[0][0] : undefined
+  return titles.size === 1 && forms[0][1] >= 2 && !taken(nameKey(forms[0][0])) ? forms[0][0] : undefined
 }
 
 // ---------- where the play starts and stops ----------
@@ -842,7 +849,7 @@ export const sidesListError = () =>
 
 export function looksLikeSidesList(lines: TextLine[]) {
   const has = (r: RegExp) => lines.filter(l => r.test(l.text)).length
-  return lines.length < 400 && has(/^from\b\s*:?/i) >= 2 && has(/^to\b\s*:?/i) >= 2 && has(/^(?:pages?|pp?\.)\s*\d/i) >= 1
+  return lines.length < 400 && has(/^from\s*:/i) >= 2 && has(/^to\s*:/i) >= 2 && has(/^(?:pages?|pp?\.)\s*\d/i) >= 1
 }
 
 // ---------- speeches and directions ----------

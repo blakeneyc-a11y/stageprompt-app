@@ -490,7 +490,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       // A short cue brings the line before it. If they have only just said that one, they don't need it said back.
       const toPlay = cue.slice(cue.findIndex(c => c.id === justSaid) + 1)
       if (!prompted) set({ item: line, before: cue.at(-1), at, total: queue.length, reveal: 0, partial: '' })
-      if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me, play).filter(isLine), true)
+      if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me, play).filter(c => isLine(c) && c.id !== line.id), true)
       if (!skipCue) for (const c of toPlay) {
         set({ phase: 'playing', item: c, before: undefined, cue: true })
         await (isLine(c) ? perform(c, r, true) : settings.readDirections ? perform(c, r) : rest(400, r))
@@ -581,11 +581,12 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const words = said.split(/\s+/).filter(Boolean), [first, ...rest] = texts
     // Roughly where, by the words that match exactly, then to the word by marking what lies either side. Marking all of it for every cut would hold the page up for seconds.
     const guess = roughCut(first, rest.join(' '), words), NEAR = 12
-    const ends = first.split(/\s+/).slice(-NEAR).join(' '), starts = rest.join(' ').split(/\s+/).slice(0, NEAR).join(' ')
+    const each = (t: string) => t.split(/\s+|(?<=[—–])(?=\S)/).filter(w => /[\p{L}\p{N}]/u.test(w))
+    const ends = each(first).slice(-NEAR).join(' '), starts = each(rest.join(' ')).slice(0, NEAR).join(' ')
     let best = { cut: guess, score: -1 }
     for (let cut = Math.max(0, guess - 4); cut <= Math.min(words.length, guess + 4); cut++) {
       const a = mark(ends, words.slice(Math.max(0, cut - NEAR), cut).join(' ')).score, b = mark(starts, words.slice(cut, cut + NEAR).join(' ')).score
-      const score = a + b - Math.abs(cut - guess) * .01
+      const score = a + b - Math.abs(cut - guess) * 4
       if (score > best.score) best = { cut, score }
     }
     return [words.slice(0, best.cut).join(' '), ...shareOut(rest, words.slice(best.cut).join(' '))]
@@ -642,6 +643,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         do at = Math.max(0, Math.min(items.length, at) - 1); while (at > 0 && !(isLine(items[at]) && spoken(items[at] as LineItem)))
         if (wholeTurns && items[at] && mine(items[at])) at = turnStart(at)
       }
+      if (!at) ledIn = false
       launch(main)
     },
     skipToMine() {

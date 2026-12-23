@@ -33,7 +33,7 @@ export type Player = {
   dispose(): void
 }
 
-export function createPlayer(opts: { onInterrupted?: () => void } = {}): Player {
+export function createPlayer(opts: { onInterrupted?: () => void; /** Play was pressed on headphones or the lock screen, or the phone call is over. */ onResumed?: () => void } = {}): Player {
   let el: HTMLAudioElement | undefined
   let url = ''
   let finish: ((how: Played, error?: unknown) => void) | undefined
@@ -46,6 +46,7 @@ export function createPlayer(opts: { onInterrupted?: () => void } = {}): Player 
       el.preload = 'auto'
       // Something other than us paused it: a phone call, Siri, headphones pulled out.
       el.addEventListener('pause', () => { if (finish && !held && el!.paused && !el!.ended) { held = true; opts.onInterrupted?.() } })
+      el.addEventListener('play', () => { if (finish && held && !el!.paused) { held = false; opts.onResumed?.() } })
     }
     return el
   }

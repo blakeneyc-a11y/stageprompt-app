@@ -94,6 +94,10 @@ export const getStoredAudio = (key: string): Promise<StoredAudio | undefined> =>
 export const getAudio = async (key: string): Promise<Blob | undefined> => (await getStoredAudio(key))?.blob
 
 /** False when the device is out of room: the sound can still be played, it just is not kept. */
+const listening = new Set<() => void>()
+/** Told each time a clip is saved, wherever that was asked for. */
+export const onClipSaved = (f: () => void) => { listening.add(f); return () => { listening.delete(f) } }
+
 export async function putAudio(key: string, blob: Blob, meta: { chars: number; playId: string; at?: number }): Promise<boolean> {
   const buf = await blob.arrayBuffer() // before the transaction, which would close while waiting
   try {
@@ -105,6 +109,7 @@ export async function putAudio(key: string, blob: Blob, meta: { chars: number; p
         tx.done,
       ])
     })
+    for (const f of [...listening]) f()
     return true
   } catch (e) {
     if ((e as Error)?.name === 'QuotaExceededError') return false

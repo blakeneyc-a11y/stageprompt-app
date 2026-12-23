@@ -5,7 +5,7 @@ import { MyPart, myViews } from './bio'
 import { myParts, named, Tile, Who } from './cast'
 import { Notes, RunSheet, WhosHere } from './director'
 import { gel, PLAIN } from './gels'
-import { go, playPath, plural, useKeepScroll, usePlay, type Loaded } from './hooks'
+import { go, playPath, plural, useKeepScroll, useKeys, usePlay, type Loaded } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet } from './kit'
 import { overall } from './library'
 import { lipsFor, Mouth } from './mouth'
@@ -211,7 +211,7 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
   const [text, setText] = useState(isLine(item) ? toText(item) : item.text)
   const [who, setWho] = useState(isLine(item) ? item.who[0] : '')
   const [acting, setActing] = useState(isLine(item) ? item.acting ?? spoken(item) : '')
-  const { hear, busy, said } = useHear(play)
+  const { hear, busy, said } = useHear(play), keys = useKeys()
   const [tries, setTries] = useState(0)
   const [problem, setProblem] = useState('')
   const change = (f: (items: Item[]) => Item[], then = onClose) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) }))
@@ -240,10 +240,12 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
   /** The voice has another go at it, and the sheet stays open to judge it. */
   const retake = async () => {
     const next = { ...edited(item), take: take + 1 } as LineItem
-    setTries(tries + 1)
-    // New words wait for Save. For the words as they stand the take is kept now, since it's about to be paid for.
-    if (sameWords) await change(items => items.map(i => (i.id === item.id && isLine(i) ? { ...i, take: next.take, ...(next.acting && { acting: next.acting }) } : i)), () => {})
-    void hear(next)
+    // Only once the new one is in: with no credits or no signal the old take is still the one to use.
+    await hear(next, item.id, async () => {
+      setTries(tries + 1)
+      // New words wait for Save.
+      if (sameWords) await change(items => items.map(i => (i.id === item.id && isLine(i) ? { ...i, take: next.take, ...(next.acting && { acting: next.acting }) } : i)), () => {})
+    })
   }
   const addAfter = () => {
     const next = () => onAdd(who || (play.me?.[0] ?? play.characters[0].id), item.page)
@@ -262,7 +264,7 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
           <summary>How the voice plays it</summary>
           <label className="field"><span>Put acting notes in [square brackets], anywhere in the line.</span><textarea rows={Math.min(10, 2 + Math.ceil(countWords(acting) / 9))} value={acting} onChange={e => setActing(e.target.value)} /></label>
           {!actingFits({ id: '', kind: 'line', who: [who], segs: toSegs(text) }, acting) && <p className="small near">The words here don’t match the line, so the voice will play it without notes.</p>}
-          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear(edited(item))}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={once(retake)}>Another take</Btn>}</div>
+          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear(edited(item))}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && keys.elevenlabs && <Btn icon="again" disabled={busy} onClick={once(retake)}>Another take</Btn>}</div>
           {said && <Note kind="warn">{said}</Note>}
         </details>
       )}

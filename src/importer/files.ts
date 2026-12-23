@@ -117,7 +117,7 @@ export function textLines(text: string): TextLine[] {
     let line = raw
     while (line.startsWith('\f')) { line = line.slice(1); page++; onPage = 0; gap = true }
     if (!line.trim()) { gap = true; continue }
-    if (!paged && onPage >= LINES_PER_STRETCH && gap) { page++; onPage = 0 }
+    if (!paged && (onPage >= LINES_PER_STRETCH && gap || onPage >= LINES_PER_STRETCH * 1.5)) { page++; onPage = 0 }
     const lead = /^[ \t]*/.exec(line)![0].replace(/\t/g, '    ').length
     const t = line.trim().replace(/ {3,}/g, '\t').replace(/^([\p{Lu}\d][\p{Lu}\d.'’ -]*[\p{Lu}\d.]) {2,}(?=\S)/u, '$1\t')
     const marked = unmark(t)
@@ -205,7 +205,7 @@ function docxLines(doc: Node): TextLine[] {
         // Names lined up with spaces, as on a typewriter.
         .replace(/^([^\t]{1,30}?)[ \u00a0]{3,}(?=\S)/, '$1\t').replace(/[ \u00a0]+/g, ' ')
       if (!text) { gap = true; continue }
-      if (weight > 3000 && gap) { page++; weight = 0 }
+      if (weight > 3000 && gap || weight > 4500) { page++; weight = 0 }
       const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
       out.push({
         text, page, gap,

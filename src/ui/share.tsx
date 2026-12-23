@@ -26,7 +26,7 @@ const HEAVY = 20e6
 export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void }) {
   const settings = useSettingsFor(play), keys = useKeys()
   const staged = useMemo(() => asStaged(play), [play]), items = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
-  const [missing, setMissing] = useState<number>()
+  const [tally, setTally] = useState<{ total: number; toBuy: number }>(), missing = tally?.toBuy
   const [pack, setPack] = useState<number>()
   const [ready, setReady] = useState<{ name: string; blob: Blob }>()
   const [said, setSaid] = useState('')
@@ -34,7 +34,7 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
   const [problem, setProblem] = useState('')
   const [recording, setRecording] = useState(false)
   const plan: PlanItem[] = useMemo(() => planScene(items, staged, settings, { includeMe: true }), [items, staged, settings])
-  const count = () => { audioKeys().then(have => setMissing(estimate(plan, have).toBuy), () => {}) }
+  const count = () => { audioKeys().then(have => setTally(estimate(plan, have)), () => {}) }
   useEffect(count, [plan])
   const make = async () => {
     setProblem(''); setReady(undefined); setSent(undefined); setPack(0)
@@ -44,7 +44,7 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
     } catch (e) { setProblem((e as Error).message) }
     setPack(undefined)
   }
-  const voiced = plan.length - (missing ?? plan.length), uncast = plan.some(p => !p.voice)
+  const voiced = tally ? tally.total - tally.toBuy : 0, uncast = plan.some(p => !p.voice)
   const invite = async () => {
     const text = words(play.title, voiced > 0)
     try {

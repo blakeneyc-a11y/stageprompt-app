@@ -37,6 +37,11 @@ const tell = () => { for (const f of [...watching]) f() }
 /** True while the play's voices are being chosen. A run started then would use this device's own voices all the way through. */
 export const useBeingCast = (playId: string) => useSyncExternalStore(f => { watching.add(f); return () => { watching.delete(f) } }, () => underway.has(playId))
 
+const writing = new Set<string>()
+const setWriting = (playId: string, on: boolean) => { if (on) writing.add(playId); else writing.delete(playId); tell() }
+/** True while Claude is writing acting notes. A line recorded before its note arrives would have to be recorded again. */
+export const useBeingDirected = (playId: string) => useSyncExternalStore(f => { watching.add(f); return () => { watching.delete(f) } }, () => writing.has(playId))
+
 /** Casts anyone without a voice, once a key is there. */
 export function useCasting(play: Play | undefined, update: Update) {
   const keys = useKeys()
@@ -95,13 +100,21 @@ export function useHear(play: Play) {
   /** Only the last one asked for may speak, and none once they've left: a scene may have started. */
   const turn = useRef(0)
   useEffect(() => () => { turn.current++; player.stop() }, [])
-  async function hear(item: Item, id = item.id) {
+  /** `kept` is called once the recording is safely in, before it's heard. Without it, nothing is known to have been made. */
+  async function hear(item: Item, id = item.id, kept?: () => unknown) {
     const mine = ++turn.current, here = () => mine === turn.current
     setSaid('')
     player.stop()
     player.unlock()
-    const plan = planScene([item], { ...play, me: undefined }, { ...settings, readDirections: !isLine(item) })
+    // In the pieces the scene will use, less the directions between them.
+    const plan = planScene([item], { ...play, me: undefined }, isLine(item) ? settings : { ...settings, readDirections: true }).filter(c => !isLine(item) || c.kind === 'line')
     try {
+      if (kept) {
+        setState({ id, at: 'fetching' })
+        await Promise.all(plan.map(c => lineAudio().ensure(c)))
+        await kept()
+        if (!here()) return
+      }
       for (const clip of plan) {
         setState({ id, at: 'fetching' })
         const blob = clip.voice ? await (voiceKit() ? lineAudio().ensure(clip) : lineAudio().saved(clip)) : undefined
@@ -128,6 +141,7 @@ function sampleItem(play: Play, id?: string): Item {
 
 export function Cast({ play, update, casting }: { play: Play; update: Update; casting: ReturnType<typeof useCasting> }) {
   const keys = useKeys()
+  const [recording, setRecording] = useState(false), directing = useBeingDirected(play.id)
   const [open, setOpen] = useState<string>(), [look, setLook] = useState<string>(), [about, setAbout] = useState<string>(), [lost, setLost] = useState(false)
   const { hear, said, state } = useHear(play)
   const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
@@ -151,7 +165,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {!keys.elevenlabs && brought && <Note>You’ll hear the voices that were recorded for this play. To change one, or record any that are missing, you’d need an ElevenLabs key of your own. <a href="#/settings">Add your key</a></Note>}
       {!keys.elevenlabs && brought === false && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
       <CreditsLeft />
-      <Direction play={play} update={update} />
+      <Direction play={play} update={update} wait={recording} recorded={!!brought} />
       <Study play={play} update={update} />
       <ul className="cast">
         {rows.map(r => (
@@ -173,8 +187,8 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
           </li>
         ))}
       </ul>
-      {keys.elevenlabs && <Btn icon="again" disabled={!!casting.busy} onClick={() => void casting.cast(true)}>Cast everyone again</Btn>}
-      <Ready play={staged} items={everything} includeMe={false} />
+      {keys.elevenlabs && <Btn icon="again" disabled={!!casting.busy || recording || directing} onClick={() => void casting.cast(true)}>Cast everyone again</Btn>}
+      <Ready play={staged} items={everything} includeMe={false} onBusy={setRecording} />
       {look && <LookSheet play={play} id={look} update={update} onClose={() => setLook(undefined)} />}
       {reader && <AboutSheet play={play} c={reader} onClose={() => setAbout(undefined)} />}
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
@@ -203,7 +217,7 @@ function Pace({ name, pace = 1, onStep }: { name: string; pace?: number; onStep:
 }
 
 /** Acting notes for a play that came without them, from Claude. */
-function Direction({ play, update }: { play: Play; update: Update }) {
+function Direction({ play, update, wait, recorded }: { play: Play; update: Update; /** Lines are being recorded, and notes would change them. */ wait: boolean; recorded: boolean }) {
   const keys = useKeys(), bare = useMemo(() => withoutNotes(play), [play])
   const [at, setAt] = useState<number>()
   const [problem, setProblem] = useState('')
@@ -213,9 +227,11 @@ function Direction({ play, update }: { play: Play; update: Update }) {
   const all = useMemo(() => play.scenes.flatMap(s => s.items).filter(i => isLine(i) && !i.cut && spoken(i)).length, [play])
   // A line or two changed since is not worth a fuss.
   if (at === undefined && bare < Math.max(8, all * .05)) return null
+  // With no way to record them again, notes would only cost them the voices they have.
+  if (at === undefined && !keys.elevenlabs && recorded) return null
   const run = async () => {
     const ctl = stop.current = new AbortController()
-    setProblem(''); setAt(0)
+    setProblem(''); setAt(0); setWriting(play.id, true)
     // Every part is saved as it lands, because it has been paid for. If one can't be, there's no sense paying for more.
     let saved: Promise<unknown> = Promise.resolve()
     try {
@@ -223,13 +239,13 @@ function Direction({ play, update }: { play: Play; update: Update }) {
       await directPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: notes => { saved = update(p => withNotes(p, notes)); saved.catch(() => ctl.abort()) } })
     } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
     await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))
-    setAt(undefined)
+    setWriting(play.id, false); setAt(undefined)
   }
   return (
     <Note>
-      {at !== undefined ? <><p>Claude is working through the scenes, writing an acting note for each line.</p><Bar pct={at * 100} label="Writing acting notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
-        <><p><b>Want them to act it?</b> At the moment the voices go by {bare >= all * .9 ? 'the words alone' : `the words alone on ${plural(bare, 'line')}`}. Claude can read the scenes and write them a note on how to play each line. It’s optional, and comes to about ${estimateDirecting(play).toFixed(2)} on your Anthropic account.</p>
-          <div className="row">{keys.anthropic ? <Btn kind="main" onClick={() => void run()}>Direct the cast</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
+      {at !== undefined ? <><p>Claude is working through the scenes, writing an acting note for each line. Stay on this page until it’s done.</p><Bar pct={at * 100} label="Writing acting notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
+        <><p><b>Want them to act it?</b> At the moment the voices go by {bare >= all * .9 ? 'the words alone' : `the words alone on ${plural(bare, 'line')}`}. Claude can read the scenes and write them a note on how to play each line. It’s optional, and comes to about ${estimateDirecting(play).toFixed(2)} on your Anthropic account.{recorded ? ' Lines you’ve already recorded would then need recording again, with new ElevenLabs credits.' : ''}</p>
+          <div className="row">{keys.anthropic ? <Btn kind="main" disabled={wait} onClick={() => void run()}>Direct the cast</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
       )}
       {problem && <p role="alert">{problem}</p>}
     </Note>

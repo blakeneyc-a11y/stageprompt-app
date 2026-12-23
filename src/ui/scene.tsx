@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { asStaged, myLines, pickCues, sceneStats, status } from '../core/practice'
 import type { Help, LineItem, LineProgress, Mode, Play, Scene } from '../core/types'
 import { isLine, isMine, spoken } from '../core/types'
-import { audioKeys } from '../store/db'
+import { audioKeys, onClipSaved } from '../store/db'
 import { setSettings, settingsFor } from '../store/settings'
 import { pickEngine } from '../voice/listen'
 import { estimate, planScene, type BuyProgress } from '../voice/lineaudio'
@@ -17,7 +17,7 @@ import { arrows, Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from 
 import { Gone, NoSection } from './play'
 import { findPlace, sectionKey, speechKey, type Found } from './resume'
 import { book, deaf, setTypingNow, typingNow, type Request } from './theatre'
-import { useBeingCast, useCasting } from './voices'
+import { useBeingCast, useBeingDirected, useCasting } from './voices'
 import { ItemText } from './words'
 
 export const MODES: { mode: Mode; name: string; short: string; what: string; go: string; icon: string }[] = [
@@ -166,11 +166,19 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
   const [said, setSaid] = useState('')
   const [ctl, setCtl] = useState<AbortController>()
   useWakeLock(!!going)
-  const finding = useBeingCast(play.id)
+  const finding = useBeingCast(play.id), directing = useBeingDirected(play.id)
   const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe]), which = useMemo(() => plan.map(p => p.key).join('\n'), [plan])
   // Credits shouldn't go on being spent with no Stop button in sight, nor on a voice that has just been changed.
   useEffect(() => () => ctl?.abort(), [ctl, which])
   useEffect(() => { audioKeys().then(setHave, () => setHave(new Set())) }, [going === undefined])
+  // Made somewhere else on the page: "Hear a line", another take, the share sheet.
+  useEffect(() => {
+    let soon: ReturnType<typeof setTimeout> | undefined
+    const off = onClipSaved(() => { clearTimeout(soon); soon = setTimeout(() => { audioKeys().then(setHave, () => {}) }, 400) })
+    return () => { clearTimeout(soon); off() }
+  }, [])
+  // What went wrong was with the voices as they were.
+  useEffect(() => setSaid(''), [which])
   const credits = useCredits(), left = typeof credits === 'object' ? credits.left : undefined
   if (!keys.elevenlabs || !have || !plan.length || plan.some(p => !p.voice)) return null
   const e = estimate(plan, have)
@@ -184,7 +192,7 @@ export function Ready({ play, items, includeMe, onChange, onBusy }: { play: Play
   return (
     <div className="readybox">
       {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
-        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn disabled={finding} onClick={() => void make()}>{finding ? 'Finding voices…' : 'Record them now'}</Btn></>
+        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn disabled={finding || directing} onClick={() => void make()}>{finding ? 'Finding voices…' : 'Record them now'}</Btn></>
         : <p><Icon name="check" size={18} /> {!includeMe && play.me?.length && !typingNow() && pickEngine(settings, !deaf()) === 'elevenlabs' ? 'The other voices are all saved on this device. Only listening to you uses credits now, and very few.' : 'Every voice for this is saved on this device, so playing it costs nothing more.'}</p>}
       {said && <Note kind="warn">{said}</Note>}
     </div>

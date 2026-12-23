@@ -25,8 +25,11 @@ describe('a round trip', () => {
     const out = await exportPlay('p1', { withAudio: false })
     expect(out.name).toBe('The Lamp A Play.play.json')
     await wipe()
-    expect(await importFile(out.blob)).toEqual(play())
-    expect(await getPlay('p1')).toEqual(play())
+    // Whoever sent it may play another part, so the part is told and not kept.
+    let part: string[] = []
+    expect(await importFile(out.blob, { onPart: n => { part = n } })).toEqual(play({ me: undefined }))
+    expect(part).toHaveLength(1)
+    expect(await getPlay('p1')).toEqual(play({ me: undefined }))
     expect((await getProgress('p1')).get('l2')).toEqual(prog('l2', go(1), go(2, 50)))
   })
   it('as a zip with the voices', async () => {
@@ -116,14 +119,16 @@ describe('a copy for the cast', () => {
 
 describe('older and newer files', () => {
   it('reads one part, or several', async () => {
-    expect((await importFile(file(wrap({ ...play(), me: 'c2' })))).me).toEqual(['c2'])
+    const parts: string[][] = [], onPart = (n: string[]) => { parts.push(n) }
+    await importFile(file(wrap({ ...play(), me: 'c2' })), { onPart })
     await wipe()
-    expect((await importFile(file(wrap(play({ me: ['c2', 'zz', 'c1', 'c2'] }))))).me).toEqual(['c2', 'c1'])
+    await importFile(file(wrap(play({ me: ['c2', 'zz', 'c1', 'c2'] }))), { onPart })
+    expect(parts.map(p => p.length)).toEqual([1, 2])
   })
   it('keeps acting notes and takes', async () => {
     const p = play(), l = p.scenes[0].items[2] as LineItem
     Object.assign(l, { acting: '[flat] Is that all it says?', take: 2 })
-    expect(await importFile(file(wrap(p)))).toEqual(p)
+    expect(await importFile(file(wrap(p)))).toEqual({ ...p, me: undefined })
   })
 })
 
