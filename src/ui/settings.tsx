@@ -5,6 +5,7 @@ import { getSettings, setKeys, setSettings } from '../store/settings'
 import type { KeyCheck } from '../voice/elevenlabs'
 import { createListener, pickEngine, type Listener } from '../voice/listen'
 import { goBack, plural, useKeys, useSettings, voiceKit } from './hooks'
+import { CreditsLeft } from './credits'
 import { Btn, IconBtn, Note, Segmented, Toggle } from './kit'
 import { deaf, player, setDeaf, setTypingNow, typingNow } from './theatre'
 
@@ -23,7 +24,7 @@ export function SettingsPage() {
         {keys.elevenlabs ? <Account k={keys.elevenlabs} /> : (
           <ol className="steps">
             <li>Open <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noreferrer">your API keys on elevenlabs.io</a>.</li>
-            <li>Press <b>Create key</b>. Leave it unrestricted, or allow Text to Speech, Speech to Text and Voices.</li>
+            <li>Press <b>Create key</b>. Leave it unrestricted, or allow Text to Speech, Speech to Text and Voices, and let it read User so you can see your credits here.</li>
             <li>Copy the key and paste it above.</li>
           </ol>
         )}
@@ -56,7 +57,8 @@ export function SettingsPage() {
 
       <section>
         <h2>Playback</h2>
-        <label className="field range"><span>Speed: {s.speed.toFixed(2).replace(/0$/, '')}×</span><input type="range" min={.75} max={1.5} step={.05} value={s.speed} onChange={e => put({ speed: Number(e.target.value) })} /></label>
+        <label className="field range"><span>Speed for everyone: {s.speed.toFixed(2).replace(/0$/, '')}×</span><input type="range" min={.75} max={1.5} step={.05} value={s.speed} onChange={e => put({ speed: Number(e.target.value) })} /></label>
+        <p className="muted small">To speed up or slow down one character, go to Cast in the play.</p>
         <Toggle label="Read the stage directions" hint="In a voice of their own" on={s.readDirections} onChange={readDirections => put({ readDirections })} />
       </section>
 
@@ -95,7 +97,7 @@ function Account({ k }: { k: string }) {
   useEffect(() => { let on = true; setR(undefined); voiceKit()?.client.checkKey().then(x => { if (x.ok) setDeaf(!!x.deaf); if (on) setR(x) }, e => { if (on) setR({ ok: false, reason: (e as Error).message, kind: 'other' }) }); return () => { on = false } }, [k])
   if (!r) return <Note>Checking the key…</Note>
   if (!r.ok) return <Note kind="warn">{r.reason}</Note>
-  return <Note kind="good">The key works.{r.limit ? ` ${Math.max(0, r.limit - (r.used ?? 0)).toLocaleString('en')} credits left${r.resetsAt ? ` until ${new Date(r.resetsAt).toLocaleDateString('en', { day: 'numeric', month: 'long' })}` : ''}.` : ''}{r.note ? ` ${r.note}` : ''}</Note>
+  return <Note kind="good"><p>The key works.{r.note ? ` ${r.note}` : ''}</p><CreditsLeft quiet /></Note>
 }
 
 function MicTest() {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, type LineItem, type Play, type Scene } from '../src/core/types'
-import { buildSteps, createSession, namesIn, opening, type Config, type Deps } from '../src/stage/session'
+import { buildSteps, createSession, namesIn, opening, saidOnce, type Config, type Deps } from '../src/stage/session'
 
 let n = 0
 const L = (who: string, t: string): LineItem => ({ id: `l${++n}`, kind: 'line', who: [who], segs: [{ k: 'say', t }] })
@@ -12,7 +12,7 @@ function make(items: Scene['items']) {
   return { scene, play }
 }
 /** A stage where the actor's replies come from a script. */
-function rig(items: Scene['items'], replies: string[], cfg: Partial<Config> = {}, opts: { background?: boolean; lag?: number } = {}) {
+function rig(items: Scene['items'], replies: string[], cfg: Partial<Config> = {}, opts: { background?: boolean; lag?: number; spoke?: boolean } = {}) {
   const { scene, play } = make(items)
   const log: string[] = []
   const attempts: { id: string; score: number; prompted: boolean }[] = []
@@ -28,7 +28,7 @@ function rig(items: Scene['items'], replies: string[], cfg: Partial<Config> = {}
         log.push(`<${said}>`)
         setTimeout(() => {
           if (said && opts.background !== false) { cancel = undefined; o.onSpoken?.(1000) }
-          setTimeout(() => ok({ said, ms: 1000 }), opts.lag ?? 1)
+          setTimeout(() => ok({ said, ms: 1000, spoke: opts.spoke }), opts.lag ?? 1)
         }, 1)
       }),
       finish() {}, cancel: () => cancel?.(),
@@ -140,6 +140,40 @@ it('prompts with a few words, never the lot', () => {
 })
 
 describe('cues, parts and places', () => {
+  it('does not say back a line they have only just said', async () => {
+    const items = [L('ada', 'Did you lock the door?'), L('ned', 'Why?'), L('ada', 'Well?'), L('ned', 'Yes, I did.')]
+    const scene = make(items).scene, mine = [items[1], items[3]].map(line => ({ scene, line: line as LineItem }))
+    const r = rig(items, ['Why', 'Yes I did'], { mode: 'cues', lines: mine })
+    r.s.start(); await done(r)
+    expect(r.log).toEqual(['Did you lock the door?', '<Why>', 'Well?', '<Yes I did>'])
+    // Out of order, the short cue still needs it.
+    const back = rig(items, ['Yes I did', 'Why'], { mode: 'cues', lines: [...mine].reverse() })
+    back.s.start(); await done(back)
+    expect(back.log.slice(0, 2)).toEqual(['Why?', 'Well?'])
+  })
+  it('counts a short line once when the recogniser writes it twice', async () => {
+    const r = rig([L('ada', 'He’s gone.'), L('ned', 'Why?')], ['Why? Why?'])
+    r.s.start(); await done(r)
+    expect(r.attempts.map(a => a.score)).toEqual([100])
+    expect(saidOnce('No no no', 'No.')).toBe('No')
+    expect(saidOnce('No, no.', 'No. No.')).toBe('No, no.')
+    expect(saidOnce('Why not', 'Why?')).toBe('Why not')
+  })
+  it('moves on from a word it heard but couldn’t make out, instead of giving it', async () => {
+    const items = [L('ada', 'He’s gone.'), L('ned', 'Why?'), L('ada', 'Nobody knows the reason.'), L('ned', 'Then ask him.')], scene = make(items).scene
+    const r = rig(items, ['', 'Then ask him'], { mode: 'cues', lines: [items[1], items[3]].map(line => ({ scene, line: line as LineItem })) }, { spoke: true })
+    r.s.start(); await done(r)
+    expect(r.log).toEqual(["He's gone.", '<>', 'Nobody knows the reason.', '<Then ask him>'])
+    expect(r.attempts).toHaveLength(1)
+  })
+  it('plays each character at their own speed', async () => {
+    const { play } = make([]), rates: (number | undefined)[] = []
+    const items = [L('ada', 'One.'), L('ned', 'Two.')], scene = { id: 's', title: 'T', items }
+    const s = createSession({ play: { ...play, me: undefined, characters: play.characters.map(c => (c.id === 'ada' ? { ...c, pace: 1.2 } : c)) }, scene, mode: 'listen', help: 'full', settings: { ...DEFAULT_SETTINGS, speed: 1.1 } },
+      { sleep: async () => {}, player: { play: async () => 'ended', speak: async (_t, _b, _i, rate) => { rates.push(rate); return 'ended' }, stop() {}, pause() {}, resume() {} } })
+    s.start(); await new Promise(r => setTimeout(r, 30))
+    expect(rates.map(r => +r!.toFixed(2))).toEqual([1.32, 1.1])
+  })
   const two = (first: Scene['items'], second: Scene['items'], replies: string[], cfg: Partial<Config> = {}, act = 'One') => {
     const r = make(second), before: Scene = { id: 'before', act: 'One', title: 'Before', items: first }
     r.scene.act = act

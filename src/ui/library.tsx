@@ -5,6 +5,7 @@ import { audioKeys, deletePlay, getProgress, listPlays } from '../store/db'
 import { exportPlay } from '../store/backup'
 import { byLines, myParts, named, Poster } from './cast'
 import { gel } from './gels'
+import { CreditsLeft } from './credits'
 import { ago, go, playPath, plural, useKeys } from './hooks'
 import { Bar, Btn, Icon, IconBtn, Mark, Note, Sheet } from './kit'
 import { Mouth } from './mouth'
@@ -111,6 +112,7 @@ export function Library() {
         })}
         {!!rows?.length && <li className="poster add"><a href="#/add"><Icon name="plus" size={34} /><h2>Add a script or play file</h2><p>PDF, Word or text, or the file someone in the cast sent you.</p></a></li>}
       </ul>
+      <CreditsLeft />
       {rows && !keys.elevenlabs && !(rows.length && rows.every(r => r.clips)) && (
         <Note>Without recorded voices you’ll hear this device’s own, which can’t act. If someone in the cast has made recordings, ask them for their play file. To make your own, <a href="#/settings">add your ElevenLabs key</a>.</Note>
       )}

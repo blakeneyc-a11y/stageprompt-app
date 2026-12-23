@@ -10,6 +10,8 @@ export type Heard = {
   audio?: Blob
   ms: number
   cancelled?: boolean
+  /** There was a voice, whether or not any words came of it. */
+  spoke?: boolean
 }
 /** Transcribing failed after the actor finished. The recording is here so it needn't be said again. */
 export class ListenError extends VoiceError {
@@ -378,7 +380,7 @@ function recordingListener(cfg: { client?: Pick<VoiceClient, 'transcribe'>; pati
           if (nothing || !audio.size || !cfg.client) return settle(() => ok({ said: '', audio: audio.size ? audio : undefined, ms }))
           try {
             const said = await cfg.client.transcribe(audio, { names, signal: abort.signal })
-            settle(() => ok({ said, audio, ms }))
+            settle(() => ok({ said, audio, ms, spoke: ended === 'done' || ear.talked >= 150 }))
           } catch (e) {
             settle(() => no(new ListenError(e instanceof VoiceError ? e : new VoiceError('other', "Couldn't check that line. Try it again.", { raw: String(e) }), audio, ms)))
           }

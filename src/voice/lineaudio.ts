@@ -2,6 +2,7 @@
 import type { CastVoice, Item, LineItem, Play, Settings, VoiceBrief, VoiceModel } from '../core/types'
 import { DEFAULT_SETTINGS, isLine, isMine, spoken } from '../core/types'
 import { asStaged } from '../core/practice'
+import { mayDouble, oneGo } from './onetake'
 import { DEFAULT_SPEECH, VoiceError, type SpeechSettings, type VoiceClient } from './elevenlabs'
 
 /** Where clips are kept. src/store/db.ts provides this. */
@@ -227,6 +228,8 @@ export type PlanItem = {
   voiceIndex: number
   model: VoiceModel
   speech: SpeechSettings
+  /** How fast this character talks, against everyone else. */
+  pace?: number
   playId: string
   previousText?: string
   nextText?: string
@@ -249,13 +252,14 @@ export function planScene(
     const byNarrator = by === 'narrator'
     const speaker = byNarrator ? undefined : who.map(id => cast.get(id)).find(Boolean)
     const voice = byNarrator || !speaker ? play.narrator.voice : speaker.c.voice
+    const pace = (byNarrator || !speaker ? play.narrator : speaker.c).pace
     const speech = speechFor(byNarrator ? 'plain' : acting)
     out.push({
       key: audioKey(voice?.voiceId ?? '', model, text, speech, byNarrator || !isLine(item) ? 0 : item.take), text, plain, speech,
       voice, chars: text.length, kind: byNarrator ? 'dir' : 'line', itemId: item.id,
       characterId: speaker?.c.id, who: byNarrator ? [] : who,
       brief: speaker?.c.brief ?? play.narrator.brief, voiceIndex: speaker?.i ?? play.characters.length,
-      model, playId: play.id, ...context,
+      model, playId: play.id, ...(pace && { pace }), ...context,
     })
   }
 
@@ -271,6 +275,8 @@ export function planScene(
         if (p.by === 'narrator') return add(p, item, item.who, {})
         // The words around it help the voice find the sense: the cue before, the rest of the line after.
         const before = parts.slice(0, i).filter(x => x.by === 'actor' && x.plain).at(-1)?.plain ?? cue
+        // A lone word with text around it is what the voices tend to say twice. It has its acting note to go by.
+        if (mayDouble(spoken(item))) return add(p, item, item.who, {})
         const after = parts.slice(i + 1).find(x => x.by === 'actor' && x.plain)?.plain
         add(p, item, item.who, {
           ...(before && { previousText: before.slice(-300) }), ...(after && { nextText: after.slice(0, 300) }),
@@ -334,6 +340,15 @@ export type LineAudio = {
   buyAll(plan: PlanItem[], onProgress?: (p: BuyProgress) => void, signal?: AbortSignal): Promise<BuyResult>
 }
 
+const byKey = new Map<string, Promise<Blob>>()
+/** The clip to play: the saved one, less any second go at the line. What is saved stays as it came. */
+export function once(item: Pick<PlanItem, 'key' | 'plain'>, clip: Blob): Promise<Blob> {
+  if (!mayDouble(item.plain)) return Promise.resolve(clip)
+  let done = byKey.get(item.key)
+  if (!done) { byKey.set(item.key, done = oneGo(clip, item.plain)); if (byKey.size > 300) byKey.delete(byKey.keys().next().value!) }
+  return done
+}
+
 /** Errors that would hit every other line as well. */
 const HOPELESS = new Set(['bad-key', 'no-permission', 'out-of-credits', 'needs-paid-plan', 'network', 'rate-limited'])
 const asVoiceError = (e: unknown) => (e instanceof VoiceError ? e : new VoiceError('other', 'Something went wrong making that line. Try again.', { raw: String(e) }))
@@ -376,8 +391,8 @@ export function createLineAudio(client: Pick<VoiceClient, 'tts'>, store: AudioSt
   }
 
   return {
-    ensure: item => get(item, true),
-    saved: item => cached(item.key),
+    ensure: async item => once(item, await get(item, true)),
+    saved: async item => { const have = await cached(item.key); return have && once(item, have) },
     abandon() { for (const [key, x] of [...busy]) if (!x.keep) { busy.delete(key); x.waiting.abort() } },
 
     async prefetch(items, ahead = 4) {

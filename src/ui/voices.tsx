@@ -1,5 +1,6 @@
 /** Who sounds like what: automatic casting, and changing it by hand. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { PACES, rateFor } from '../core/types'
 import type { Age, CastVoice, Character, Gender, Item, Play, VoiceBrief } from '../core/types'
 import { asStaged } from '../core/practice'
 import { isLine, spoken } from '../core/types'
@@ -7,6 +8,7 @@ import { estimateDirecting, withNotes, withoutNotes } from '../importer/direct'
 import { applyCast, candidates, castPlay } from '../voice/casting'
 import { planScene } from '../voice/lineaudio'
 import { AboutSheet, LookSheet, Study } from './bio'
+import { CreditsLeft } from './credits'
 import { byLines } from './cast'
 import { gel, PLAIN } from './gels'
 import { lipsFor, Mouth, type Lips } from './mouth'
@@ -101,8 +103,9 @@ export function useHear(play: Play) {
         const blob = clip.voice ? await (voiceKit() ? lineAudio().ensure(clip) : lineAudio().saved(clip)) : undefined
         if (!here()) return
         setState({ id, at: 'speaking' })
-        if (blob) await player.play(blob)
-        else await player.speak(clip.plain, clip.brief, clip.voiceIndex)
+        const rate = rateFor(settings.speed, clip.pace)
+        if (blob) await player.play(blob, { rate })
+        else await player.speak(clip.plain, clip.brief, clip.voiceIndex, rate)
         if (!here()) return
       }
     } catch (e) { if (here()) setSaid((e as Error).message) }
@@ -126,10 +129,10 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
   const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
   const order = useMemo(() => byLines(play).map(r => r.c.id), [play]), rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
   const reader = play.characters.find(c => c.id === about)
-  const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string; lips?: Lips; n?: number }[] = [
+  const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string; lips?: Lips; n?: number; pace?: number }[] = [
     // Mine first, then whoever says the most.
-    ...[...play.characters].sort((a, b) => Number(!!play.me?.includes(b.id)) - Number(!!play.me?.includes(a.id)) || rank(a.id) - rank(b.id)).map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour })),
-    { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN },
+    ...[...play.characters].sort((a, b) => Number(!!play.me?.includes(b.id)) - Number(!!play.me?.includes(a.id)) || rank(a.id) - rank(b.id)).map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour, pace: c.pace })),
+    { id: '', name: 'Stage directions', brief: play.narrator.brief, voice: play.narrator.voice, colour: PLAIN, pace: play.narrator.pace },
   ]
   const row = rows.find(r => r.id === open)
   return (
@@ -138,6 +141,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {casting.problem && <Note kind="warn">{casting.problem}</Note>}
       {said && <Note kind="warn">{said}</Note>}
       {!keys.elevenlabs && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
+      <CreditsLeft />
       <Direction play={play} update={update} />
       <Study play={play} update={update} />
       <ul className="cast">
@@ -149,6 +153,7 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
               {r.about && <p>{r.about}</p>}
               <p className="muted small">{briefWords(r.brief)}.</p>
               {r.voice && <p className="voice"><b>{r.voice.name}</b>{r.voice.chosen ? ' (your choice)' : r.voice.reason ? ` ${r.voice.reason}` : ''}</p>}
+              <Pace name={r.name} pace={r.pace} onChange={pace => void update(p => setPace(p, r.id, pace))} />
               <div className="row">
                 <Btn icon="ear" aria-label={`Hear a line from ${r.name}`} onClick={() => void hear(sampleItem(play, r.id || undefined), r.id)}>{state?.id === r.id && state.at === 'fetching' ? 'Fetching…' : 'Hear a line'}</Btn>
                 <Btn aria-label={`${keys.elevenlabs ? 'Change voice' : 'Edit description'} for ${r.name}`} onClick={() => setOpen(r.id)}>{keys.elevenlabs ? 'Change voice' : 'Edit description'}</Btn>
@@ -165,6 +170,23 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {reader && <AboutSheet play={play} c={reader} onClose={() => setAbout(undefined)} />}
       {row && <Picker play={play} id={row.id} name={row.name} brief={row.brief} voice={row.voice} update={update} onClose={() => setOpen(undefined)} />}
     </section>
+  )
+}
+
+const setPace = (p: Play, id: string, pace: number): Play => {
+  const to = <T extends { pace?: number }>({ pace: _, ...x }: T) => (pace === 1 ? x : { ...x, pace }) as T
+  return id ? { ...p, characters: p.characters.map(c => (c.id === id ? to(c) : c)) } : { ...p, narrator: to(p.narrator) }
+}
+/** Two buttons, because a slider in a long list gets moved by a thumb that was only scrolling. */
+function Pace({ name, pace = 1, onChange }: { name: string; pace?: number; onChange: (pace: number) => void }) {
+  const by = (d: number) => onChange(Math.round(Math.min(PACES.max, Math.max(PACES.min, pace + d)) * 10) / 10)
+  return (
+    <div className="pace" role="group" aria-label={`Speed for ${name}`}>
+      <span>Speed</span>
+      <button type="button" aria-label={`Slower: ${name}`} disabled={pace <= PACES.min} onClick={() => by(-PACES.step)}>−</button>
+      <output aria-live="polite">{pace.toFixed(1)}×</output>
+      <button type="button" aria-label={`Faster: ${name}`} disabled={pace >= PACES.max} onClick={() => by(PACES.step)}>+</button>
+    </div>
   )
 }
 

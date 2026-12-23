@@ -4,6 +4,8 @@ import { addPlay, clips, fakeEleven, fill, heard, maybe, nameOf, open, page, pau
 import { getPlay, listPlays, putAudio, savePlay } from '../src/store/db'
 import { getKeys, setKeys } from '../src/store/settings'
 import { planScene } from '../src/voice/lineaudio'
+import { cleanPlay } from '../src/store/validate'
+import { voiceKit } from '../src/ui/hooks'
 import { briefWords } from '../src/ui/voices'
 
 beforeEach(wipe)
@@ -117,13 +119,49 @@ describe('settings', () => {
     await fill('ElevenLabs key', '  sk_live_abcd ')
     await send()
     await see('ElevenLabs key saved, ending abcd')
-    await see('The key works. 1,000 credits left')
+    await see('The key works.')
+    await see('1,000 of 1,100 ElevenLabs credits left.')
     await press('Change ElevenLabs key')
     await press('Keep the old one')
     expect(getKeys().elevenlabs).toBe('sk_live_abcd')
     await press('Remove ElevenLabs key')
     expect(getKeys().elevenlabs).toBe('')
     await see('Press Create key')
+  })
+  it('shows what is left at home, in the play, and again once more is spent', async () => {
+    let used = 100
+    fakeEleven(path => (path.includes('subscription') ? new Response(JSON.stringify({ character_count: used, character_limit: 1100, next_character_count_reset_unix: 1799900000 })) : undefined))
+    await addPlay()
+    setKeys({ elevenlabs: 'sk_live_wxyz' })
+    await press('Cast')
+    await see('1,000 of 1,100 ElevenLabs credits left. Refills on')
+    await see(/You have 1,000 left/)
+    used = 1050
+    await voiceKit()!.client.transcribe(new Blob(['x']))
+    await see('50 of 1,100 ElevenLabs credits left')
+    expect(document.querySelector('.credits.low')).toBeTruthy()
+    await open()
+    await see('50 of 1,100 ElevenLabs credits left')
+  })
+  it('says how to let the key show them', async () => {
+    fakeEleven(path => (path.includes('subscription') ? new Response(JSON.stringify({ detail: { status: 'missing_permissions', message: 'The API key you used is missing the permission user_read' } }), { status: 401 }) : undefined))
+    await addPlay()
+    setKeys({ elevenlabs: 'sk_live_qqqq' })
+    await press('Cast')
+    await see('allow User (read)')
+  })
+  it('gives one character their own speed, and keeps it', async () => {
+    const id = await addPlay().then(async () => (await listPlays())[0].id), pace = async (n: string) => (await getPlay(id))!.characters.find(c => c.name.toLowerCase() === n)?.pace
+    await press('Cast')
+    await press(/^Faster: Mara/i); await press(/^Faster: Mara/i)
+    await see('1.2×')
+    await vi.waitFor(async () => expect(await pace('mara')).toBe(1.2))
+    expect(await pace('tobin')).toBeUndefined()
+    await press(/^Slower: Mara/i); await press(/^Slower: Mara/i)
+    await vi.waitFor(async () => expect(await pace('mara')).toBeUndefined())
+    await press('Slower: Stage directions')
+    await vi.waitFor(async () => expect((await getPlay(id))!.narrator.pace).toBe(.9))
+    expect(cleanPlay(JSON.parse(JSON.stringify(await getPlay(id)))).narrator.pace).toBe(.9)
   })
   it('explains a key that ElevenLabs refuses', async () => {
     fakeEleven(() => new Response(JSON.stringify({ detail: { status: 'invalid_api_key' } }), { status: 401 }))

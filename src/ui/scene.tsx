@@ -11,6 +11,7 @@ import { myParts, named, Tile } from './cast'
 import { ActorNotes, DirectorScene } from './director'
 import { gel } from './gels'
 import { go, playPath, plural, useKeys, usePlay, useSettings, useWakeLock, voiceKit } from './hooks'
+import { useCredits } from './credits'
 import { arrows, Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
 import { Gone } from './play'
 import { findPlace, sectionKey, speechKey, type Found } from './resume'
@@ -162,6 +163,7 @@ export function Ready({ play, items, includeMe, onChange }: { play: Play; items:
   useEffect(() => () => ctl?.abort(), [ctl])
   const plan = useMemo(() => planScene(items, play, settings, { includeMe }), [items, play, settings, includeMe])
   useEffect(() => { audioKeys().then(setHave, () => setHave(new Set())) }, [going === undefined])
+  const credits = useCredits(), left = typeof credits === 'object' ? credits.left : undefined
   if (!keys.elevenlabs || !have || !plan.length || plan.some(p => !p.voice)) return null
   const e = estimate(plan, have)
   const make = async () => {
@@ -174,7 +176,7 @@ export function Ready({ play, items, includeMe, onChange }: { play: Play; items:
   return (
     <div className="readybox">
       {going ? <><p>Recording {going.done} of {plural(going.total, 'line')}… Stay on this page until it’s done.</p><Bar pct={100 * going.done / Math.max(1, going.total)} label="Recording voices" /><Btn onClick={() => ctl?.abort()}>Stop</Btn></>
-        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. It happens as you go, once only.</p><Btn onClick={() => void make()}>Record them now</Btn></>
+        : e.toBuy ? <><p><b>{plural(e.toBuy, 'line')}</b> still to be recorded by the voices, about {e.credits.toLocaleString('en')} ElevenLabs credits. {left === undefined ? '' : left < e.credits ? <><b>You have {left.toLocaleString('en')} left, which isn’t enough for all of it.</b> </> : `You have ${left.toLocaleString('en')} left. `}It happens as you go, once only.</p><Btn onClick={() => void make()}>Record them now</Btn></>
         : <p><Icon name="check" size={18} /> Every voice is saved on this device. Runs of this section cost nothing more.</p>}
       {said && <Note kind="warn">{said}</Note>}
     </div>

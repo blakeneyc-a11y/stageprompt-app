@@ -1,5 +1,6 @@
 /** Checks a play file from outside. Nothing gets through that is not listed here. */
 import type { Attempt, Bio, CastVoice, Character, DirectorNote, Item, LineProgress, Play, Scene, Seg, Settings, VoiceBrief } from '../core/types'
+import { PACES } from '../core/types'
 
 /** What the clips in a file were made with. Clips are only found again under the same settings. */
 export type MadeWith = Pick<Settings, 'voiceModel' | 'acting' | 'readDirections'>
@@ -86,6 +87,9 @@ function notes(v: unknown, cast: Set<string>, places: Set<string>): DirectorNote
   })
 }
 
+/** Out of range or nonsense, and they talk at the ordinary speed. */
+const pace = (v: unknown) => (typeof v === 'number' && v >= PACES.min && v <= PACES.max && v !== 1 ? { pace: v } : {})
+
 function character(v: unknown, i: number): Character {
   const where = `character ${i + 1}`, c = obj(v, where)
   return {
@@ -95,6 +99,7 @@ function character(v: unknown, i: number): Character {
     ...maybe(c, 'description', x => text(x, 10_000, `the description of ${where}`)),
     brief: brief(c.brief, where),
     ...maybe(c, 'voice', x => voice(x, where)),
+    ...pace(c.pace),
     colour: Math.floor(num(c.colour, 0, 10_000, `the colour of ${where}`)),
     ...maybe(c, 'look', x => {
       const l = obj(x, `the look of ${where}`), known = <T extends string>(k: string, ok: readonly T[]) => (ok.includes(l[k] as T) ? { [k]: l[k] } : {})
@@ -157,7 +162,7 @@ export function cleanPlay(v: unknown): Play {
     title: text(p.title, 500, 'the title'),
     ...maybe(p, 'author', x => text(x, 500, 'the author')),
     characters: characters.map(c => (c.bio ? { ...c, bio: { ...c.bio, others: c.bio.others.filter(o => cast.has(o.id)) } } : c)), scenes,
-    narrator: { brief: brief(narrator.brief, 'the narrator'), ...maybe(narrator, 'voice', x => voice(x, 'the narrator')) },
+    narrator: { brief: brief(narrator.brief, 'the narrator'), ...maybe(narrator, 'voice', x => voice(x, 'the narrator')), ...pace(narrator.pace) },
     ...(mine.length && { me: mine }),
     ...(p.view === 'director' && { view: 'director' as const }),
     ...(directed.length && { notes: directed }),

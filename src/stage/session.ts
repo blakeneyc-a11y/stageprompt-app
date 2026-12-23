@@ -4,7 +4,7 @@
  */
 import { grade, type Grade } from '../core/grade'
 import { chunkSpeech, countWords, cueFor, leadIn } from '../core/practice'
-import { isLine, isMine, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
+import { isLine, isMine, rateFor, spoken, type Attempt, type Help, type Item, type LineItem, type Mode, type Play, type Scene, type Settings } from '../core/types'
 import type { Listener } from '../voice/listen'
 import { planScene, type LineAudio, type PlanItem } from '../voice/lineaudio'
 import type { Player } from '../voice/player'
@@ -158,6 +158,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
   let pending = 0
   let silences = 0
   let hearing = 0
+  /** They spoke, but a word or two on its own can be too little to recognise. */
+  let unclear = false
   let answer: ((how: 'again' | 'next') => void) | undefined
   let typedLine: ((t: string) => void) | undefined
   let tapped: (() => void) | undefined
@@ -223,8 +225,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
     }
     await ready()
     if (view.phase === 'loading') set({ phase: 'playing' })
-    if (blob) await deps.player.play(blob, { rate: settings.speed })
-    else await deps.player.speak(p.plain, p.brief, p.voiceIndex, settings.speed)
+    const rate = rateFor(settings.speed, p.pace)
+    if (blob) await deps.player.play(blob, { rate })
+    else await deps.player.speak(p.plain, p.brief, p.voiceIndex, rate)
     still()
   }
   async function perform(item: Item, r: number, includeMe = false) {
@@ -250,7 +253,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       onSpoken: ms => { if (r === run) { onSpoken ? onSpoken(ms) : set({ phase: 'checking' }) } },
     })
     if (heard.cancelled) throw new Stale()
-    return heard.said
+    unclear = !heard.said && !!heard.spoke && countWords(text) <= 2
+    return saidOnce(heard.said, text)
   }
 
   const record = (line: LineItem, g: Grade, prompted: boolean) => {
@@ -360,6 +364,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       if (cfg.stopOnSlip || !deps.listener) {
         const out = settle(await hearThem(item, text, r))
         check(r)
+        if (unclear) { set({ notice: UNCLEAR }); nudged = false; at = end; continue }
         if (out === 'line') return giveUpAndPrompt()
         if (out === 'nothing') { if (nudge(text)) return; at--; prompted = wasPrompted || help !== 'full'; continue }
         nudged = false
@@ -420,12 +425,15 @@ export function createSession(cfg: Config, deps: Deps): Session {
   // ---- one line at a time ----
 
   async function cues(r: number, skipCue = false, prompted = false) {
+    let justSaid = ''
     for (; at < queue.length; at++) {
       const { scene: from, line } = queue[at], text = spoken(line)
       const cue = cueFor(from, line.id, me, play)
+      // A short cue brings the line before it. If they have only just said that one, they don't need it said back.
+      const toPlay = cue.slice(cue.findIndex(c => c.id === justSaid) + 1)
       if (!prompted) set({ item: line, before: cue.at(-1), at, total: queue.length, reveal: 0, partial: '' })
       if (queue[at + 1]) fetchAhead(cueFor(queue[at + 1].scene, queue[at + 1].line.id, me, play).filter(isLine), true)
-      if (!skipCue) for (const c of cue) {
+      if (!skipCue) for (const c of toPlay) {
         set({ phase: 'playing', item: c, before: undefined, cue: true })
         await (isLine(c) ? perform(c, r, true) : settings.readDirections ? perform(c, r) : rest(400, r))
       }
@@ -434,6 +442,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       const said = await hearThem(line, text, r)
       check(r)
       const g = mark(text, said)
+      if (unclear) { set({ notice: UNCLEAR }); prompted = false; justSaid = line.id; silences = 0; continue }
       if (said) silences = 0
       else if (++silences > 2) return walkedOff()
       if (!said || g.calledForLine) {
@@ -443,6 +452,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
       }
       const out = record(line, g, prompted)
       prompted = false
+      justSaid = line.id
       const fine = g.score >= 95 && !out.prompted
       if (await (fine ? flash(900, r) : feedback(r)) === 'again') { at--; continue }
       if (fine) continue
@@ -471,12 +481,13 @@ export function createSession(cfg: Config, deps: Deps): Session {
           const said = await hearThem(line, s.text, r)
           check(r)
           g = mark(s.text, said)
-          if (said) silences = 0
+          if (said || unclear) silences = 0
           else if (++silences > 2) return walkedOff()
-          if (said && !g.calledForLine) break
+          if (unclear || (said && !g.calledForLine)) break
           prompted = true
           await giveLine(line, s.text, r)
         }
+        if (unclear) { set({ notice: UNCLEAR }); continue }
         if (final) record(line, g, prompted)
         else set({ last: { line, grade: g, prompted }, notice: undefined })
         if (await (g.score >= 92 ? flash(700, r) : feedback(r)) === 'again') stepAt--
@@ -610,6 +621,13 @@ export function createSession(cfg: Config, deps: Deps): Session {
   }
 }
 
+const UNCLEAR = 'I heard you, but couldn’t make out the word, so that one isn’t marked.'
+/** Recognisers can write a short line down twice. Said once or twice, it is the right word. */
+export function saidOnce(said: string, text: string): string {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean), want = plain(text), got = plain(said)
+  if (!want.length || want.length > 3 || got.length <= want.length || got.length % want.length || got.some((w, i) => w !== want[i % want.length])) return said
+  return said.trim().split(/\s+/).slice(0, want.length).join(' ')
+}
 const LINE_AT_END = /[\s,.?!…—-]+(line|line please|prompt)[.?!]*$/i
 /** What was still to come when they stopped. */
 function restOf(g: Grade): string {

@@ -96,8 +96,12 @@ export type KeyCheck =
     }
   | { ok: false; reason: string; kind: VoiceErrorKind }
 
+export type Credits = { left: number; limit: number; /** ms since 1970 */ resetsAt?: number }
+
 export type VoiceClient = {
   checkKey(): Promise<KeyCheck>
+  /** What is left this month. 'hidden' when the key isn't allowed to say. */
+  credits(): Promise<Credits | 'hidden'>
   tts(req: TtsRequest): Promise<Blob>
   transcribe(audio: Blob, opts?: { names?: string[]; language?: string; signal?: AbortSignal }): Promise<string>
   listVoices(): Promise<ElVoice[]>
@@ -381,6 +385,17 @@ export function createClient(key: string, opts: { backoffMs?: number; timeoutMs?
         if (e instanceof VoiceError && ['no-permission', 'bad-key', 'network'].includes(e.kind)) return no(e)
       }
       return { ok: true, note: "This key can speak, but it can't browse voices. Allow Voices (read and write) on the key so the app can cast your play." }
+    },
+
+    async credits() {
+      try {
+        const s = await get('/v1/user/subscription'), limit = Number(s.character_limit)
+        if (!(limit >= 0)) return 'hidden'
+        return { left: Math.max(0, limit - (Number(s.character_count) || 0)), limit, ...(s.next_character_count_reset_unix && { resetsAt: s.next_character_count_reset_unix * 1000 }) }
+      } catch (e) {
+        if (e instanceof VoiceError && e.kind === 'no-permission') return 'hidden'
+        throw e
+      }
     },
 
     tts(req) {

@@ -101,6 +101,8 @@ export type Character = {
   description?: string
   brief: VoiceBrief
   voice?: CastVoice
+  /** How fast they talk, on top of the speed everyone is played at. Absent is 1. */
+  pace?: number
   /** Index into the gel palette. Stable for the life of the play. */
   colour: number
   look?: Partial<Look>
@@ -129,7 +131,7 @@ export type Play = {
   characters: Character[]
   scenes: Scene[]
   /** Voice for stage directions. */
-  narrator: { brief: VoiceBrief; voice?: CastVoice }
+  narrator: { brief: VoiceBrief; voice?: CastVoice; pace?: number }
   /** The characters the person is playing: usually one, more when parts are doubled. */
   me?: string[]
   /** Set when the person here is directing. `me` is kept, for going back to acting. */
@@ -165,6 +167,10 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   voiceModel: 'eleven_v4', readDirections: false, acting: 'acted', speed: 1, patience: 1400, listenWith: 'auto', strict: 'word',
 }
+
+export const PACES = { min: .6, max: 1.6, step: .1 }
+/** How fast to play someone: the speed for everyone, and their own on top. */
+export const rateFor = (speed: number, pace = 1) => Math.min(2, Math.max(.5, speed * pace))
 
 export const spoken = (l: LineItem) => l.segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim()
 export const isLine = (i: Item): i is LineItem => i.kind === 'line'

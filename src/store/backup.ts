@@ -123,7 +123,8 @@ const handPicked = (mine?: CastVoice, theirs?: CastVoice) => {
 }
 
 const known = <K extends string, T>(k: K, v: T | undefined) => (v === undefined ? {} : { [k]: v }) as { [P in K]?: T }
-const keepLook = (mine?: Character, theirs?: Character) => { const look = mine?.look ?? theirs?.look; return look ? { look } : {} }
+const keepPace = (mine?: { pace?: number }, theirs?: { pace?: number }) => known('pace', mine?.pace ?? theirs?.pace)
+const keepLook = (mine?: Character, theirs?: Character) => ({ ...known('look', mine?.look ?? theirs?.look), ...keepPace(mine, theirs) })
 
 /** The more recently edited script wins; a voice chosen by hand on either side is kept.
  * Otherwise this device's voices stay, since their audio is already here. */
@@ -137,7 +138,7 @@ export function mergePlays(mine: Play, theirs: Play, fromDirector = false): Play
     characters: base.characters.map(c => ({ ...c, ...handPicked(a.get(c.id)?.voice, b.get(c.id)?.voice), ...keepLook(a.get(c.id), b.get(c.id)), ...known('bio', c.bio ?? a.get(c.id)?.bio ?? b.get(c.id)?.bio) })),
     // Written up on one device and not yet on the other: it was paid for once.
     scenes: base.scenes.map(s => ({ ...s, ...known('views', s.views ?? (base === mine ? theirs : mine).scenes.find(x => x.id === s.id)?.views) })),
-    narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice) },
+    narrator: { brief: base.narrator.brief, ...handPicked(mine.narrator.voice, theirs.narrator.voice), ...keepPace(mine.narrator, theirs.narrator) },
     ...(me && { me }),
     view: mine.view,
     notes: fromDirector ? theirs.notes : base.notes,
@@ -161,7 +162,7 @@ export function mergeProgress(mine: LineProgress | undefined, theirs: LineProgre
 /** The cast's copy, on a phone that can't make voices: script and voices must match its clips, so they come from the file. The part and progress stay. */
 const takeCastCopy = (mine: Play, theirs: Play): Play => {
   const me = mine.me?.filter(id => theirs.characters.some(c => c.id === id))
-  return { ...theirs, characters: theirs.characters.map(c => ({ ...c, ...keepLook(mine.characters.find(x => x.id === c.id), c) })), ...(me?.length && { me }), view: mine.view }
+  return { ...theirs, narrator: { ...theirs.narrator, ...keepPace(mine.narrator, theirs.narrator) }, characters: theirs.characters.map(c => ({ ...c, ...keepLook(mine.characters.find(x => x.id === c.id), c) })), ...(me?.length && { me }), view: mine.view }
 }
 
 export type ImportOptions = {

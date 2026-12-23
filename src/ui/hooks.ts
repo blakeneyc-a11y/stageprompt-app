@@ -3,10 +3,14 @@ import type { LineProgress, Play } from '../core/types'
 import { getPlay, getProgress, savePlay, audioKeys, getAudio, putAudio } from '../store/db'
 import { getKeys, getSettings, subscribe } from '../store/settings'
 import { createClient, VoiceError } from '../voice/elevenlabs'
-import { createLineAudio, type LineAudio } from '../voice/lineaudio'
+import { createLineAudio, once, type LineAudio } from '../voice/lineaudio'
 
 export const useSettings = () => useSyncExternalStore(subscribe, getSettings)
 export const useKeys = () => useSyncExternalStore(subscribe, getKeys)
+
+let spent = () => {}
+/** Told each time something that costs credits has been asked for. */
+export const whenSpent = (f: () => void) => { spent = f }
 
 /** One client per key, shared by every page, so clips under way are never asked for twice. */
 let shared: { key: string; client: ReturnType<typeof createClient>; audio: ReturnType<typeof createLineAudio> } | undefined
@@ -14,18 +18,19 @@ export function voiceKit() {
   const key = getKeys().elevenlabs
   if (!key) return undefined
   if (shared?.key !== key) {
-    const client = createClient(key)
+    const made = createClient(key)
+    const client = { ...made, tts: (r: Parameters<typeof made.tts>[0]) => made.tts(r).finally(spent), transcribe: (...a: Parameters<typeof made.transcribe>) => made.transcribe(...a).finally(spent) }
     shared = { key, client, audio: createLineAudio(client, { getAudio, putAudio, audioKeys }) }
   }
   return shared
 }
 /** Without a key, lines saved here earlier (or brought over from another device) still play in their own voices. */
 const savedAudio: Pick<LineAudio, 'ensure' | 'prefetch' | 'saved'> = {
-  saved: p => getAudio(p.key),
+  saved: async p => { const have = await getAudio(p.key); return have && once(p, have) },
   prefetch: async () => {},
   async ensure(p) {
     const have = await getAudio(p.key).catch(() => undefined)
-    if (have) return have
+    if (have) return once(p, have)
     throw new VoiceError('bad-key', 'Not every line is saved on this device, and making new ones needs your ElevenLabs key.')
   },
 }
