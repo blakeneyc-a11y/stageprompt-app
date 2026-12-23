@@ -1,11 +1,13 @@
 import 'fake-indexeddb/auto'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { removeNote } from '../src/core/director'
+import { cleanFile } from '../src/store/validate'
 import { recordAttempt } from '../src/core/practice'
 import { isLine, spoken, type Attempt, type CastVoice, type LineItem, type LineProgress, type Play } from '../src/core/types'
 import { exportPlay, importFile, mergePlays } from '../src/store/backup'
 import { audioKeys, clearAudio, deletePlay, getStoredAudio, getPlay, getProgress, listPlays, putAudio, savePlay, saveProgress } from '../src/store/db'
-import { getSettings, setKeys, setSettings } from '../src/store/settings'
+import { getSettings, setKeys, setSettings, settingsFor } from '../src/store/settings'
 import { DEFAULT_SETTINGS } from '../src/core/types'
 import { samplePlay as play } from './store-sample'
 
@@ -68,7 +70,9 @@ describe('a copy for the cast', () => {
     expect(p.me).toBeUndefined()
     expect((await getProgress('p1')).size).toBe(0)
     expect([...await audioKeys('p1')].sort()).toEqual(['a', 'b'])
-    expect(getSettings()).toEqual({ ...DEFAULT_SETTINGS, ...made })
+    // The play remembers how its voices were made, so another play here, made differently, still finds its own.
+    expect(getSettings()).toEqual({ ...DEFAULT_SETTINGS, readDirections: true })
+    expect(settingsFor((await getPlay('p1'))!)).toEqual({ ...DEFAULT_SETTINGS, ...made })
   })
   it('leaves the settings of someone with their own key alone', async () => {
     const out = await pack()
@@ -234,5 +238,45 @@ describe('nothing worked for or paid for is lost when two copies meet', () => {
     mine.characters[0].pace = 1.3
     expect(mergePlays(mine, theirs).characters[0].pace).toBeUndefined()
     expect(mergePlays(mine, theirs, true).characters[0].pace).toBe(1.3)
+  })
+})
+
+describe('changes on both sides', () => {
+  const says = (t: string, id = 'l1') => { const p = play(); p.scenes[0].items = p.scenes[0].items.map(i => (i.id === id ? { ...i, segs: [{ k: 'say' as const, t }] } as typeof i : i)); return p }
+  const cast = (p: Play) => ({ ...wrap(p), madeWith: { voiceModel: 'eleven_v4', acting: 'acted', readDirections: false } })
+  const note = (id: string, text = id) => ({ id, kind: 'acting' as const, text, at: 1 })
+  it('takes the director’s new words even when this copy was touched later, and keeps the part', async () => {
+    setKeys({ elevenlabs: 'k' })
+    await savePlay({ ...play({ me: ['c2'] }), updatedAt: 9999 })
+    const p = await importFile(file(cast({ ...says('Quite different now.'), updatedAt: 50 })))
+    expect(p.me).toEqual(['c2'])
+    expect(JSON.stringify(p.scenes)).toContain('Quite different now.')
+  })
+  it('doesn’t call a line solid once its words have changed', async () => {
+    await savePlay({ ...says('The old words of it.'), updatedAt: 1 })
+    await saveProgress('p1', { ...prog('l1', go(1)), box: 5, due: 9e12 })
+    await importFile(file(wrap({ ...says('The old words of it!'), updatedAt: 2 })))
+    expect((await getProgress('p1')).get('l1')!.box).toBe(5)
+    await importFile(file(wrap({ ...says('Nothing like it was.'), updatedAt: 3 })))
+    expect((await getProgress('p1')).get('l1')).toMatchObject({ box: 1, due: 0, attempts: [expect.anything()] })
+  })
+  it('leaves a deleted note deleted, and keeps one written on the other device', async () => {
+    const mine = removeNote({ ...play({ notes: [note('gone'), note('kept')] }), updatedAt: 9 }, 'gone')
+    const out = mergePlays(mine, { ...play({ notes: [note('gone'), note('new')] }), updatedAt: 5 })
+    expect(out.notes!.map(n => n.id)).toEqual(['kept', 'new'])
+    expect(mergePlays({ ...play({ notes: [note('gone')] }), updatedAt: 5 }, cleanFile(JSON.parse(JSON.stringify(wrap(mine)))).play).notes!.map(n => n.id)).toEqual(['kept'])
+  })
+  it('keeps bios written here when the cast’s copy has none', async () => {
+    const bio = { background: 'b', wants: 'w', others: [] }
+    await savePlay(play({ characters: play().characters.map(c => ({ ...c, bio })) }))
+    expect((await importFile(file(cast(play())))).characters.every(c => c.bio)).toBe(true)
+  })
+  it('packs a clip that is filed under another reading of the same script', async () => {
+    await savePlay(play())
+    await putAudio('mine', new Blob(['1'], { type: 'audio/mpeg' }), { chars: 1, playId: 'p1' })
+    await putAudio('shared', new Blob(['2'], { type: 'audio/mpeg' }), { chars: 1, playId: 'p2' })
+    const out = await exportPlay('p1', { withAudio: true, keys: new Set(['shared']) })
+    await wipe(); await importFile(out.blob)
+    expect([...await audioKeys()].sort()).toEqual(['mine', 'shared'])
   })
 })

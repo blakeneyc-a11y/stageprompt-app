@@ -70,7 +70,7 @@ export function rehearsable(play: Play, here: Set<string>): Tonight {
   for (const { scene, people } of castGrid(play)) {
     if (!people.length) continue
     const present = people.filter(p => has(p, here)), missing = people.filter(p => !present.includes(p))
-    const lines = scene.items.filter(isLine).filter(l => spoken(l) && missing.some(p => has(p, l.who))).length
+    const lines = scene.items.filter(isLine).filter(l => spoken(l) && missing.some(p => has(p, l.who)) && !present.some(p => has(p, l.who))).length
     out[!missing.length ? 'all' : present.length && missing.length <= 2 ? 'some' : 'not'].push({ scene, present, missing, lines })
   }
   out.some.sort((a, b) => a.missing.length - b.missing.length || a.lines - b.lines)
@@ -148,9 +148,9 @@ export function saveNote(play: Play, note: DirectorNote): Play {
   const { who, private: hidden, done, ...rest } = note
   const n: DirectorNote = { ...rest, text: note.text.trim(), ...(who?.length && { who }), ...(hidden && { private: true }), ...(done && { done: true }) }
   const old = play.notes ?? []
-  return { ...play, notes: old.some(x => x.id === n.id) ? old.map(x => (x.id === n.id ? n : x)) : [...old, n] }
+  return { ...play, ...(play.binned?.includes(n.id) && { binned: play.binned.filter(x => x !== n.id) }), notes: old.some(x => x.id === n.id) ? old.map(x => (x.id === n.id ? n : x)) : [...old, n] }
 }
-export const removeNote = (play: Play, id: string): Play => ({ ...play, notes: (play.notes ?? []).filter(n => n.id !== id) })
+export const removeNote = (play: Play, id: string): Play => ({ ...play, notes: (play.notes ?? []).filter(n => n.id !== id), binned: [...(play.binned ?? []), id].slice(-1000) })
 
 /** Takes a line out of this production, or puts it back. */
 export const setCut = (play: Play, itemId: string, cut: boolean): Play => ({

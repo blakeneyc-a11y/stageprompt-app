@@ -137,6 +137,10 @@ export type Play = {
   /** Set when the person here is directing. `me` is kept, for going back to acting. */
   view?: 'director'
   notes?: DirectorNote[]
+  /** Ids of notes deleted here, so a file from another device doesn't bring them back. */
+  binned?: string[]
+  /** What the voices that came with it were made with, which is how they are found again. */
+  madeWith?: Pick<Settings, 'voiceModel' | 'acting'>
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }
   createdAt: number
   updatedAt: number
@@ -172,7 +176,8 @@ export const PACES = { min: .6, max: 1.6, step: .1 }
 /** How fast to play someone: the speed for everyone, and their own on top. */
 export const rateFor = (speed: number, pace = 1) => Math.min(2, Math.max(.5, speed * pace))
 
-export const spoken = (l: LineItem) => l.segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim()
+/** The words to say. '' for a line that is only a dash or dots: there is nothing in it to wait for, or to mark. */
+export const spoken = (l: LineItem) => { const t = l.segs.filter(s => s.k === 'say').map(s => s.t).join(' ').replace(/\s+/g, ' ').trim(); return /[\p{L}\p{N}]/u.test(t) ? t : '' }
 export const isLine = (i: Item): i is LineItem => i.kind === 'line'
 export const isMine = (i: Item, me: string[] | undefined): i is LineItem => i.kind === 'line' && !!me && i.who.some(w => me.includes(w))
 /** The parts to treat as the person's own: none when they are directing. */

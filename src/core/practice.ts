@@ -1,4 +1,5 @@
 /** How lines are broken up, hidden, scheduled and counted. */
+import { grade } from './grade'
 import { ARTICLES, FUNCTION, PRONOUNS, SOFT } from './words'
 import { isLine, isMine, spoken, type Attempt, type Item, type LineItem, type LineProgress, type Play, type Scene } from './types'
 
@@ -110,13 +111,22 @@ export function recordAttempt(prev: LineProgress | undefined, lineId: string, at
     // Past "solid", running it again within the hour proves nothing: wait until it is due.
     else if (was < SOLID || at >= (prev?.due ?? 0)) box = Math.min(5, was + 1)
   }
-  const early = box === was && was >= SOLID && score >= 90 && at < (prev?.due ?? 0)
+  // Nor does reading it off the page, however long it has been.
+  const early = box === was && was >= SOLID && score >= 90 && (at < (prev?.due ?? 0) || helped)
   return {
     lineId, box,
     due: early ? prev!.due : at + (score < 90 ? Math.min(WAITS[box], 10 * MIN) : WAITS[box]),
     attempts: [...(prev?.attempts ?? []), attempt].slice(-KEEP),
   }
 }
+
+/** Lines whose words are no longer the ones that were learned. New commas don't count. */
+export function reworded(before: Play, after: Play): Set<string> {
+  const old = new Map(before.scenes.flatMap(s => s.items).filter(isLine).map(l => [l.id, spoken(l)]))
+  return new Set(after.scenes.flatMap(s => s.items).filter(isLine).filter(l => { const a = old.get(l.id), b = spoken(l); return a !== undefined && a !== b && !!b && grade(b, a).score < 100 }).map(l => l.id))
+}
+/** The words have changed: what was solid has to be learned again. */
+export const relearn = (p: LineProgress): LineProgress => ({ ...p, box: Math.min(p.box, 1), due: 0 })
 
 export type Status = 'new' | 'learning' | 'shaky' | 'solid'
 export function status(p?: LineProgress): Status {

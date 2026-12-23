@@ -12,7 +12,7 @@ import { CreditsLeft } from './credits'
 import { byLines } from './cast'
 import { gel, PLAIN } from './gels'
 import { lipsFor, Mouth, type Lips } from './mouth'
-import { importer, lineAudio, plural, voiceKit, useKeys, useSettings, useWakeLock } from './hooks'
+import { importer, lineAudio, plural, voiceKit, useKeys, useSettingsFor, useWakeLock } from './hooks'
 import { Bar, Btn, Icon, Note, Segmented, Sheet } from './kit'
 import { Ready } from './scene'
 import { player } from './theatre'
@@ -85,7 +85,7 @@ export function briefWords(b: VoiceBrief): string {
 
 /** Hearing one line on its own, outside a scene. */
 export function useHear(play: Play) {
-  const settings = useSettings()
+  const settings = useSettingsFor(play)
   const [state, setState] = useState<{ id: string; at: 'fetching' | 'speaking' }>()
   const [said, setSaid] = useState('')
   /** Only the last one asked for may speak, and none once they've left: a scene may have started. */
@@ -208,11 +208,11 @@ function Direction({ play, update }: { play: Play; update: Update }) {
   const run = async () => {
     const ctl = stop.current = new AbortController()
     setProblem(''); setAt(0)
-    // Every part is saved as it lands, because it has been paid for.
+    // Every part is saved as it lands, because it has been paid for. If one can't be, there's no sense paying for more.
     let saved: Promise<unknown> = Promise.resolve()
     try {
       const { directPlay } = await importer()
-      await directPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: notes => { saved = update(p => withNotes(p, notes)) } })
+      await directPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: notes => { saved = update(p => withNotes(p, notes)); saved.catch(() => ctl.abort()) } })
     } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
     await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))
     setAt(undefined)

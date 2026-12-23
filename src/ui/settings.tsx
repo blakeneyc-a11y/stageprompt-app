@@ -4,7 +4,7 @@ import { audioUsage, clearAudio, keepStorage } from '../store/db'
 import { getSettings, setKeys, setSettings } from '../store/settings'
 import type { KeyCheck } from '../voice/elevenlabs'
 import { createListener, pickEngine, type Listener } from '../voice/listen'
-import { goBack, plural, useKeys, useSettings, voiceKit } from './hooks'
+import { forgetMadeWith, goBack, plural, useKeys, useSettings, voiceKit } from './hooks'
 import { CreditsLeft } from './credits'
 import { Btn, IconBtn, Note, Segmented, Toggle } from './kit'
 import { deaf, player, setDeaf, setTypingNow, typingNow } from './theatre'
@@ -29,10 +29,10 @@ export function SettingsPage() {
           </ol>
         )}
         <h3>How they play it</h3>
-        <Segmented label="How they play it" value={s.acting} onChange={acting => put({ acting })} options={[{ v: 'plain', t: 'Straight read' }, { v: 'acted', t: 'Acted' }, { v: 'big', t: 'Bigger' }]} />
+        <Segmented label="How they play it" value={s.acting} onChange={acting => { put({ acting }); void forgetMadeWith() }} options={[{ v: 'plain', t: 'Straight read' }, { v: 'acted', t: 'Acted' }, { v: 'big', t: 'Bigger' }]} />
         <p className="muted small">Acted follows the notes in the script. Bigger takes more risks, and now and then goes too far.</p>
         <h3>Voice quality</h3>
-        <Segmented label="Voice quality" value={s.voiceModel} onChange={voiceModel => put({ voiceModel })} options={[{ v: 'eleven_v4', t: 'Best' }, { v: 'eleven_v4_turbo', t: 'Half price' }]} />
+        <Segmented label="Voice quality" value={s.voiceModel} onChange={voiceModel => { put({ voiceModel }); void forgetMadeWith() }} options={[{ v: 'eleven_v4', t: 'Best' }, { v: 'eleven_v4_turbo', t: 'Half price' }]} />
         <p className="muted small">Best costs about one credit a letter; half price, half that.</p>
         <p className="muted small">You pay for a recording once and it stays on this device. A new voice, a different quality or another way of playing it means a new recording. The old ones are kept, so going back costs nothing.</p>
       </section>
@@ -86,7 +86,7 @@ function KeyBox({ name, value, onSave }: { name: string; value: string; onSave: 
   return (
     <form className="keyrow" onSubmit={e => { e.preventDefault(); if (draft.trim()) { setKept(onSave(draft)); setDraft(''); setEdit(false) } }}>
       <input type="password" autoComplete="off" aria-label={name} placeholder={`Paste your ${name}`} value={draft} onChange={e => setDraft(e.target.value)} />
-      <Btn kind="main" type="submit" disabled={!draft.trim()}>Save</Btn>
+      <Btn kind="main" type="submit" aria-label={`Save ${name}`} disabled={!draft.trim()}>Save</Btn>
       {value && <Btn onClick={() => { setDraft(''); setEdit(false) }}>Keep the old one</Btn>}
     </form>
   )
@@ -94,7 +94,7 @@ function KeyBox({ name, value, onSave }: { name: string; value: string; onSave: 
 
 function Account({ k }: { k: string }) {
   const [r, setR] = useState<KeyCheck>()
-  useEffect(() => { let on = true; setR(undefined); voiceKit()?.client.checkKey().then(x => { if (x.ok) setDeaf(!!x.deaf); if (on) setR(x) }, e => { if (on) setR({ ok: false, reason: (e as Error).message, kind: 'other' }) }); return () => { on = false } }, [k])
+  useEffect(() => { let on = true; setR(undefined); voiceKit()?.client.checkKey().then(x => { if (!on) return; if (x.ok) setDeaf(!!x.deaf); setR(x) }, e => { if (on) setR({ ok: false, reason: (e as Error).message, kind: 'other' }) }); return () => { on = false } }, [k])
   if (!r) return <Note>Checking the key…</Note>
   if (!r.ok) return <Note kind="warn">{r.reason}</Note>
   return <Note kind="good"><p>The key works.{r.note ? ` ${r.note}` : ''}</p><CreditsLeft quiet /></Note>
@@ -109,6 +109,7 @@ function MicTest() {
     setSaid('')
     player.unlock()
     const kit = voiceKit(), engine = pickEngine(getSettings(), !!kit && !deaf())
+    if (typingNow() || getSettings().listenWith === 'type') return setSaid('You’ve chosen to type your lines, so the microphone isn’t used. Choose Automatic to test it.')
     if (engine === 'type') return setSaid('This browser can’t listen, so you’ll type your lines.')
     const l = ear.current = createListener({ engine, client: kit?.client, patience: getSettings().patience })
     setState('ask')

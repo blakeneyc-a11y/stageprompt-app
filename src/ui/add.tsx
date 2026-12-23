@@ -78,20 +78,21 @@ export function Add() {
     try {
       const lib = await importer()
       let resume: SavedRead | undefined
-      try { resume = JSON.parse(sessionStorage.getItem(HALF) ?? 'null') ?? undefined } catch { /* nothing kept */ }
+      try { resume = JSON.parse(localStorage.getItem(HALF) ?? 'null') ?? undefined } catch { /* nothing kept */ }
       const { play, warnings } = how === 'quick' ? await lib.quickRead(input) : await lib.readScript(input, {
         apiKey: keys.anthropic, signal: ctl.signal, resume,
         onProgress: p => setStep({ at: 'reading', message: p.message, fraction: p.fraction, spent: p.spent }),
-        onChunk: s => { try { sessionStorage.setItem(HALF, JSON.stringify(s)) } catch { /* too big to keep; reading goes on */ } },
+        onChunk: s => { try { localStorage.setItem(HALF, JSON.stringify(s)) } catch { /* too big to keep; reading goes on */ } },
       })
       // A quick read can't be stopped part-way, but its result can be dropped.
       if (ctl.signal.aborted) return setStep(back)
-      try { sessionStorage.removeItem(HALF) } catch { /* fine */ }
       await savePlay(play)
+      // Only once the play is safely in: until then the reading that was paid for is all there is.
+      if (how === 'claude') try { localStorage.removeItem(HALF) } catch { /* fine */ }
       void keepStorage()
       setStep({ at: 'who', play, warnings })
     } catch (e) {
-      if (!ctl.signal.aborted) setProblem((e as Error).message)
+      setProblem(!ctl.signal.aborted ? (e as Error).message : how === 'claude' ? 'Stopped. Read it with Claude again and it carries on from here.' : '')
       setStep(back)
     } finally { stop.current = undefined }
   }

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { recordAttempt, status } from '../core/practice'
 import { isLine, isMine, spoken, type Help, type Item, type LineItem, type LineProgress, type Seg } from '../core/types'
 import { getProgress, saveProgress } from '../store/db'
-import { getSettings } from '../store/settings'
+import { settingsFor } from '../store/settings'
 import { createSession, opening, type Result, type Session, type View } from '../stage/session'
 import { myParts } from './cast'
 import { saveNote } from '../core/director'
@@ -254,7 +254,7 @@ function Results({ b, v, progress, onBack }: { b: Booking; v: View; progress: Ma
   const n = b.play.scenes.findIndex(s => s.id === b.scene.id)
   const nextScene = b.play.scenes.slice(n + 1).find(s => s.items.some((i: Item) => isMine(i, b.play.me)))
   // Lines that came round twice only need asking once.
-  const againConfig = { ...b, settings: getSettings(), from: 0, step: undefined, lines: b.lines?.filter((x, i, a) => a.findIndex(y => y.line.id === x.line.id) === i) }
+  const againConfig = { ...b, settings: settingsFor(b.play), from: 0, step: undefined, lines: b.lines?.filter((x, i, a) => a.findIndex(y => y.line.id === x.line.id) === i) }
   if (b.mode === 'listen' || !all.length) return (
     <div className="page narrow end" style={{ '--gel': gel(me?.colour) } as CSSProperties}>
       <h1>{b.mode === 'listen' || b.live ? 'End of section' : 'Nothing marked this time'}</h1>

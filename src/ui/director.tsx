@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { clock, crewNotes, firstWords, isFor, notesFor, notesText, partSizes, people, placeNotes, rehearsable, removeNote, runningTime, saveNote, setCut, whoIsIn, type Person, type Placed, type Runnable } from '../core/director'
 import { asStaged } from '../core/practice'
 import { isLine, uid, type Character, type DirectorNote, type Item, type NoteKind, type Play, type Scene } from '../core/types'
-import { getSettings, setSettings } from '../store/settings'
+import { setSettings, settingsFor } from '../store/settings'
 import { named, Tile } from './cast'
 import { gel, PLAIN } from './gels'
 import { go, playPath, plural, useSettings } from './hooks'
@@ -84,7 +84,7 @@ const missingWords = (play: Play, r: Runnable) => {
 }
 /** The section with everyone here saying their own lines and the app reading the rest. */
 const liveRun = (staged: Play, scene: Scene, here: Set<string>) => ({
-  play: { ...staged, me: whoIsIn(scene).filter(id => here.has(id)), view: undefined }, scene, mode: 'run', help: 'full', live: true, directing: true, settings: getSettings(), title: scene.title,
+  play: { ...staged, me: whoIsIn(scene).filter(id => here.has(id)), view: undefined }, scene, mode: 'run', help: 'full', live: true, directing: true, settings: settingsFor(staged), title: scene.title,
 }) satisfies Request
 
 export function WhosHere({ play }: { play: Play; update?: Update }) {
@@ -340,7 +340,7 @@ export function DirectorScene({ play, scene: given, update }: { play: Play; scen
         <div className="dr-block dr-go">
           {inIt.length > 0 && <Btn kind="main" icon="talk" disabled={wait || finding || missing.length === inIt.length} onClick={() => void start(liveRun(staged, stagedScene, here), true)}>Run it with who’s here</Btn>}
           {row && missing.length > 0 && <p className="small">{missingWords(play, row)}</p>}
-          <Btn icon="ear" disabled={wait || finding || !stagedScene.items.length} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: getSettings(), title: scene.title })}>Hear it read</Btn>
+          <Btn icon="ear" disabled={wait || finding || !stagedScene.items.length} onClick={() => void start({ play: { ...staged, me: undefined }, scene: stagedScene, mode: 'listen', help: 'full', directing: true, settings: settingsFor(play), title: scene.title })}>Hear it read</Btn>
           <Toggle label="Read the stage directions" hint="In a voice of their own" on={settings.readDirections} onChange={readDirections => setSettings({ readDirections })} />
           <Ready play={staged} items={stagedScene.items} includeMe />
         </div>

@@ -6,7 +6,7 @@ import { exportPlay } from '../store/backup'
 import { audioKeys } from '../store/db'
 import { estimate, planScene, type PlanItem } from '../voice/lineaudio'
 import { keysFor } from '../voice/lineaudio'
-import { plural, useKeys, useSettings } from './hooks'
+import { plural, useKeys, useSettingsFor } from './hooks'
 import { Bar, Btn, Note, Sheet } from './kit'
 import { saveFile, willShare } from './library'
 import { Ready } from './scene'
@@ -24,7 +24,7 @@ Android: tap Download.
 const HEAVY = 20e6
 
 export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void }) {
-  const settings = useSettings(), keys = useKeys()
+  const settings = useSettingsFor(play), keys = useKeys()
   const staged = useMemo(() => asStaged(play), [play]), items = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
   const [missing, setMissing] = useState<number>()
   const [pack, setPack] = useState<number>()
@@ -57,9 +57,9 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
       <p>They get the script, the voices and every part to choose from. Your scores and your keys aren’t in it, and they don’t need an ElevenLabs account.</p>
       <h3>1. Record every voice</h3>
       {missing === undefined ? <p className="muted">Checking…</p>
-        : missing === 0 ? <p>All {plural(plan.length, 'line')} are recorded, yours included.</p>
-        : keys.elevenlabs ? <Ready play={staged} items={items} includeMe onChange={count} />
-        : <p>{voiced ? `${plural(missing, 'line')} aren’t recorded yet.` : 'None of the voices are recorded yet.'} Without them the cast hear their own phone’s voice. <a href="#/settings">Add your ElevenLabs key</a> to record them.</p>}
+        : missing === 0 ? <p>Every line is recorded, yours included.</p>
+        : keys.elevenlabs ? <Ready play={staged} items={items} includeMe onChange={() => { count(); setReady(undefined); setSent(undefined) }} />
+        : <p>{voiced ? `${plural(missing, 'line')} ${missing === 1 ? 'isn’t' : 'aren’t'} recorded yet.` : 'None of the voices are recorded yet.'} Without them the cast hear their own phone’s voice. <a href="#/settings">Add your ElevenLabs key</a> to record them.</p>}
       <h3>2. Send the file</h3>
       {!ready && <div className="row"><Btn kind="main" icon="share" disabled={pack !== undefined} onClick={() => void make()}>{pack !== undefined ? 'Packing it up…' : 'Make the cast’s file'}</Btn></div>}
       {pack !== undefined && <Bar pct={pack} label="Packing the file" />}

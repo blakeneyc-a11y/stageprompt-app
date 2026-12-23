@@ -1,5 +1,5 @@
 /** Settings and API keys, on this device only. Snapshots stay the same object until something changes. */
-import { DEFAULT_SETTINGS, type Settings } from '../core/types'
+import { DEFAULT_SETTINGS, type Play, type Settings } from '../core/types'
 
 export type Keys = { elevenlabs: string; anthropic: string }
 const NO_KEYS: Keys = { elevenlabs: '', anthropic: '' }
@@ -50,6 +50,9 @@ export function setKeys(change: Partial<Keys>): boolean {
   tell()
   return saved
 }
+
+/** The settings for one play: one that came with its voices goes on using them, whatever the others use. */
+export const settingsFor = (play: Pick<Play, 'madeWith'>, s = getSettings()): Settings => (play.madeWith ? { ...s, ...play.madeWith } : s)
 
 /** For useSyncExternalStore(subscribe, getSettings) and (subscribe, getKeys). */
 export function subscribe(f: () => void): () => void {

@@ -4,14 +4,14 @@ import { asStaged, myLines, pickCues, sceneStats, status } from '../core/practic
 import type { Help, LineItem, LineProgress, Mode, Play, Scene } from '../core/types'
 import { isLine, isMine } from '../core/types'
 import { audioKeys } from '../store/db'
-import { getSettings, setSettings } from '../store/settings'
+import { setSettings, settingsFor } from '../store/settings'
 import { pickEngine } from '../voice/listen'
 import { estimate, planScene, type BuyProgress } from '../voice/lineaudio'
 import { MyView } from './bio'
 import { myParts, named, Tile } from './cast'
 import { ActorNotes, DirectorScene } from './director'
 import { gel } from './gels'
-import { go, playPath, plural, useKeys, usePlay, useSettings, useWakeLock, voiceKit } from './hooks'
+import { go, playPath, plural, useKeys, usePlay, useSettings, useSettingsFor, useWakeLock, voiceKit } from './hooks'
 import { useCredits } from './credits'
 import { arrows, Bar, Btn, Icon, IconBtn, Note, Segmented, Sheet, Toggle } from './kit'
 import { Gone } from './play'
@@ -52,7 +52,7 @@ export function useStart(playId: string) {
 export function StartDrill({ play, lines, title, mode = 'cues', kind = 'plain', keep, children }: { play: Play; lines: { scene: Scene; line: LineItem }[]; title: string; mode?: 'cues' | 'build'; kind?: 'main' | 'plain'; /** Remember how far they get with this one line, and offer to go on from there. */ keep?: boolean; children: ReactNode }) {
   const { start, wait, sheet } = useStart(play.id), finding = useBeingCast(play.id)
   const place = keep && lines[0] ? speechKey(lines[0].line) : undefined, found = place ? findPlace(play, lines[0].scene, place) : undefined
-  const go = (from = 0, step?: number) => void start({ play, scene: lines[0].scene, lines, mode, help: 'hidden', settings: getSettings(), title, from, step, place })
+  const go = (from = 0, step?: number) => void start({ play, scene: lines[0].scene, lines, mode, help: 'hidden', settings: settingsFor(play), title, from, step, place })
   const off = wait || finding || !lines.length
   return (
     <>
@@ -76,7 +76,7 @@ function plan(play: Play, scene: Scene, mode: Mode, how: How, progress: Map<stri
   const lines = mode === 'cues' ? pickCues(mine, progress, Date.now(), 999) : mode === 'build' ? (mine.every(solid) ? mine : mine.filter(l => !solid(l))) : undefined
   return {
     play, scene, mode, lines: found?.lines ?? lines?.map(line => ({ scene, line })), from: found?.from ?? 0, step: found?.step,
-    help: mode === 'offbook' || mode === 'cues' ? 'hidden' : how.help, stopOnSlip: mode === 'run' && how.stop, gap: how.gap, settings: getSettings(), title: scene.title, place: sectionKey(scene, mode),
+    help: mode !== 'run' ? 'hidden' : how.help, stopOnSlip: mode === 'run' && how.stop, gap: how.gap, settings: settingsFor(play), title: scene.title, place: sectionKey(scene, mode),
   }
 }
 /** The run of this section they left most recently, ready to start again from there. */
@@ -154,7 +154,7 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
 
 /** What the voices for this will cost, and a way to get them all in before going somewhere without signal. */
 export function Ready({ play, items, includeMe, onChange }: { play: Play; items: Scene['items']; includeMe: boolean; onChange?: () => void }) {
-  const settings = useSettings(), keys = useKeys()
+  const settings = useSettingsFor(play), keys = useKeys()
   const [have, setHave] = useState<Set<string>>()
   const [going, setGoing] = useState<BuyProgress>()
   const [said, setSaid] = useState('')

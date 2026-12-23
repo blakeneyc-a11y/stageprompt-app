@@ -105,11 +105,11 @@ export function Study({ play, update }: { play: Play; update: Update }) {
   const run = async () => {
     const ctl = stop.current = new AbortController()
     setProblem(''); setAt(0)
-    // Every part is saved as it lands, because it has been paid for.
+    // Every part is saved as it lands, because it has been paid for. If one can't be, there's no sense paying for more.
     let saved: Promise<unknown> = Promise.resolve()
     try {
       const { studyPlay } = await importer()
-      await studyPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: part => { saved = update(p => withStudy(p, part)) } })
+      await studyPlay(play, { apiKey: keys.anthropic, signal: ctl.signal, onProgress: p => setAt(p.fraction), onPart: part => { saved = update(p => withStudy(p, part)); saved.catch(() => ctl.abort()) } })
     } catch (e) { if (!ctl.signal.aborted) setProblem((e as Error).message) }
     await saved.catch(() => setProblem('The notes couldn’t be saved. This device may be out of room.'))
     setAt(undefined)
@@ -117,7 +117,7 @@ export function Study({ play, update }: { play: Play; update: Update }) {
   return (
     <Note>
       {at !== undefined ? <><p>Claude is reading the play as each character in turn.</p><Bar pct={at * 100} label="Writing character notes" /><div className="row"><Btn onClick={() => stop.current?.abort()}>Stop</Btn></div></> : (
-        <><p><b>{left.bios >= cast ? 'Want to know who you’re playing?' : 'Some character notes are missing.'}</b> Claude can read the whole script and write up everyone’s background and what they want, with each section told from every character’s side. It’s optional, and comes to about ${estimateStudy(play).toFixed(2)} on your Anthropic account.</p>
+        <><p><b>{left.bios >= cast ? (play.view === 'director' ? 'Want notes on the characters?' : 'Want to know who you’re playing?') : 'Some character notes are missing.'}</b> Claude can read the whole script and write up everyone’s background and what they want, with each section told from every character’s side. It’s optional, and comes to about ${estimateStudy(play).toFixed(2)} on your Anthropic account.</p>
           <div className="row">{keys.anthropic ? <Btn kind="main" onClick={() => void run()}>Write the character notes</Btn> : <a href="#/settings">Add your Anthropic key</a>}</div></>
       )}
       {problem && <p role="alert">{problem}</p>}

@@ -166,6 +166,8 @@ export function cleanPlay(v: unknown): Play {
     ...(mine.length && { me: mine }),
     ...(p.view === 'director' && { view: 'director' as const }),
     ...(directed.length && { notes: directed }),
+    ...(Array.isArray(p.binned) && p.binned.length && { binned: p.binned.filter((x): x is string => typeof x === 'string' && x.length <= 200).slice(-1000) }),
+    ...(p.madeWith ? made(p.madeWith) : {}),
     ...maybe(p, 'source', x => {
       const s = obj(x, 'the source')
       return { file: text(s.file, 1000, 'the file name'), readBy: oneOf(s.readBy, ['claude', 'quick'], 'the reader'), at: num(s.at, 0, FAR, 'the date it was read') }
@@ -193,6 +195,7 @@ export function cleanProgress(v: unknown, play: Play): LineProgress[] {
   })
 }
 
+const made = (v: unknown) => { const m = cleanMadeWith({ readDirections: false, ...(v as object) }); return m ? { madeWith: { voiceModel: m.voiceModel, acting: m.acting } } : {} }
 /** Settings this version doesn't know are left out: the script is still good without them. */
 function cleanMadeWith(v: unknown): MadeWith | undefined {
   const m = (v && typeof v === 'object' ? v : {}) as MadeWith

@@ -7,7 +7,7 @@ import { byLines, myParts, named, Poster } from './cast'
 import { gel } from './gels'
 import { CreditsLeft } from './credits'
 import { ago, go, playPath, plural, useKeys } from './hooks'
-import { getSettings } from '../store/settings'
+import { settingsFor } from '../store/settings'
 import { keysFor } from '../voice/lineaudio'
 import { Bar, Btn, Icon, IconBtn, Mark, Note, Sheet } from './kit'
 import { Mouth } from './mouth'
@@ -34,7 +34,8 @@ export async function saveFile(name: string, blob: Blob): Promise<'shared' | 'do
   if (shares(file)) {
     try { await navigator.share({ files: [file] }); return 'shared' } catch (e) {
       const why = (e as Error).name
-      if (why === 'AbortError') return 'closed'
+      // A second tap while the share sheet is already opening isn't a reason to download as well.
+      if (why === 'AbortError' || why === 'InvalidStateError') return 'closed'
       if (why === 'NotAllowedError') return 'tap'
     }
   }
@@ -131,12 +132,12 @@ function PlayMenu({ play, onClose, onShare }: { play: Play; onClose: () => void;
   const [ready, setReady] = useState<{ name: string; blob: Blob }>()
   const out = async (withAudio: boolean) => {
     setBusy(true); setProblem(''); setReady(undefined)
-    try { const f = await exportPlay(play.id, { withAudio }); if (await saveFile(f.name, f.blob) === 'tap') setReady(f) } catch (e) { setProblem((e as Error).message) }
+    try { const f = await exportPlay(play.id, { withAudio, ...(withAudio && { keys: keysFor(play, settingsFor(play)) }) }); if (await saveFile(f.name, f.blob) === 'tap') setReady(f) } catch (e) { setProblem((e as Error).message) }
     setBusy(false)
   }
   const remove = async () => {
     const others = (await listPlays()).filter(p => p.id !== play.id)
-    await deletePlay(play.id, new Map(others.flatMap(p => [...keysFor(p, getSettings())].map((k): [string, string] => [k, p.id]))))
+    await deletePlay(play.id, new Map(others.flatMap(p => [...keysFor(p, settingsFor(p))].map((k): [string, string] => [k, p.id]))))
   }
   const lines = play.scenes.reduce((n, s) => n + s.items.filter(isLine).length, 0)
   return (

@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react'
+import { useMemo, useRef, useState, type CSSProperties } from 'react'
 import { asStaged, countWords, myLines, pickCues, sceneStats, speeches, status } from '../core/practice'
 import { isLine, isMine, spoken, uid, type Item, type LineItem, type Play, type Scene } from '../core/types'
 import { MyPart, myViews } from './bio'
@@ -205,32 +205,39 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
   const [problem, setProblem] = useState('')
   const change = (f: (items: Item[]) => Item[], then = onClose) => update(p => ({ ...p, scenes: p.scenes.map(s => (s.id === scene.id ? { ...s, items: f(s.items) } : s)) }))
     .then(then, () => setProblem('That couldn’t be saved. This device may be out of room.'))
-  const swap = (next: Partial<Item>) => change(items => items.map(i => (i.id === item.id ? { ...i, ...next, flag: undefined } as Item : i)))
-  const same = isLine(item) && text.trim() === toText(item)
+  /** Whatever else they had changed goes in too. */
+  const swap = (next: Partial<Item>) => change(items => items.map(i => (i.id === item.id ? { ...(touched && text.trim() ? edited(i) : i), ...next, flag: undefined } as Item : i)))
+  const same = isLine(item) && text.trim() === toText(item), take = (isLine(item) ? item.take ?? 0 : 0) + tries
+  const sameWords = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
+  const touched = !sameWords || (isLine(item) && acting.trim() !== (item.acting ?? spoken(item)).trim()) || tries > 0
+  /** One tap, one change: a second before the first is saved would add a line twice, or pay for two takes. */
+  const working = useRef(false)
+  const once = (f: () => unknown) => async () => { if (working.current) return; working.current = true; try { await f() } finally { working.current = false } }
   const edited = (i: Item): Item => {
     const t = text.trim(), base = { id: i.id, page: i.page, cut: i.cut }
     if (!who) return { ...base, kind: 'dir', text: t }
-    const next: LineItem = { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t), ...(isLine(i) && i.take && { take: i.take }) }
+    const next: LineItem = { ...base, kind: 'line', who: isLine(item) && who === item.who[0] ? item.who : [who], segs: isLine(item) && same ? item.segs : toSegs(t), ...(take && { take }) }
     // The box starts as the plain words. Saved like that, a line that has never had notes would count as having them.
-    const noted = (isLine(item) && !!item.acting) || acting.trim() !== spoken(next)
+    const noted = (isLine(item) && !!item.acting) || ![spoken(next), isLine(item) && spoken(item)].includes(acting.trim())
     return noted && actingFits(next, acting) ? { ...next, acting: acting.trim() } : next
   }
   const save = () => {
-    if (after) return text.trim() ? change(items => items.flatMap(i => (i.id === after ? [i, edited(item)] : [i]))) : onClose()
+    if (after) return text.trim() ? change(items => (items.some(i => i.id === item.id) ? items : items.flatMap(i => (i.id === after ? [i, edited(item)] : [i])))) : onClose()
     if (!text.trim()) return swap({ cut: true })
     return change(items => items.map(i => (i.id === item.id ? edited(i) : i)))
   }
   /** The voice has another go at it, and the sheet stays open to judge it. */
   const retake = async () => {
-    const next = { ...edited(item), take: (isLine(item) ? item.take ?? 0 : 0) + tries + 1 } as LineItem
+    const next = { ...edited(item), take: take + 1 } as LineItem
     setTries(tries + 1)
-    await change(items => items.map(i => (i.id === item.id ? next : i)), () => {})
-    void hear(next)
+    // New words wait for Save. For the words as they stand the take is kept now, since it's about to be paid for.
+    if (sameWords) await change(items => items.map(i => (i.id === item.id && isLine(i) ? { ...i, take: next.take, ...(next.acting && { acting: next.acting }) } : i)), () => {})
+    await hear(next)
   }
   const addAfter = () => {
-    const next = () => onAdd(who || (play.me?.[0] ?? play.characters[0].id), item.page), untouched = isLine(item) ? same && who === item.who[0] : !who && text.trim() === item.text.trim()
+    const next = () => onAdd(who || (play.me?.[0] ?? play.characters[0].id), item.page)
     // Whatever they had already changed here is kept.
-    return untouched || !text.trim() ? next() : change(items => items.map(i => (i.id === item.id ? edited(i) : i)), next)
+    return !touched || !text.trim() ? next() : change(items => items.map(i => (i.id === item.id ? edited(i) : i)), next)
   }
   return (
     <Sheet title={after ? 'Add a line' : isLine(item) ? 'Edit this line' : 'Edit this direction'} onClose={onClose}>
@@ -244,15 +251,15 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
           <summary>How the voice plays it</summary>
           <label className="field"><span>Put acting notes in [square brackets], anywhere in the line.</span><textarea rows={Math.min(10, 2 + Math.ceil(countWords(acting) / 9))} value={acting} onChange={e => setActing(e.target.value)} /></label>
           {!actingFits({ id: '', kind: 'line', who: [who], segs: toSegs(text) }, acting) && <p className="small near">The words here don’t match the line, so the voice will play it without notes.</p>}
-          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear({ ...edited(item), ...(tries > 0 && { take: (isLine(item) ? item.take ?? 0 : 0) + tries }) } as LineItem)}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={() => void retake()}>Another take</Btn>}</div>
+          <div className="row"><Btn icon="ear" disabled={busy} onClick={() => void hear(edited(item))}>{busy ? 'Fetching…' : 'Hear it'}</Btn>{!!item.id && <Btn icon="again" disabled={busy} onClick={once(retake)}>Another take</Btn>}</div>
           {said && <Note kind="warn">{said}</Note>}
         </details>
       )}
       <div className="row">
-        <Btn kind="main" onClick={() => void save()}>Save</Btn>
-        {item.flag && <Btn onClick={() => void swap({})}>It’s right as it is</Btn>}
-        {!after && <Btn onClick={() => void swap({ cut: !item.cut })}>{item.cut ? 'Put it back' : 'Cut it'}</Btn>}
-        {!after && <Btn icon="plus" onClick={() => void addAfter()}>Add a line after</Btn>}
+        <Btn kind="main" onClick={once(save)}>Save</Btn>
+        {item.flag && <Btn onClick={once(() => swap({}))}>It’s right as it is</Btn>}
+        {!after && <Btn onClick={once(() => swap({ cut: !item.cut }))}>{item.cut ? 'Put it back' : 'Cut it'}</Btn>}
+        {!after && <Btn icon="plus" onClick={once(addAfter)}>Add a line after</Btn>}
       </div>
     </Sheet>
   )
