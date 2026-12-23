@@ -41,6 +41,9 @@ const ageOf = (v: ElVoice): Age | undefined =>
 /** name, what a script might call it, what to ask the library for, and the wider family it belongs to. */
 const ACCENTS: [name: string, words: RegExp, ask: string[], family: string][] = [
   ['us southern', /southern(?! (irish|england|english))|texa[ns]|appalach|alabama|mississippi|louisiana|kentucky|deep south/, ['us southern', 'american'], 'north american'],
+  // Ahead of the places inside them: New England, Italian-American, West Indian.
+  ['american', /[- ]americans?\b(?<!(?:latin|south|central)[- ]americans?)|new england|massachusetts|indiana\b/, ['american'], 'north american'],
+  ['caribbean', /west ind/, ['jamaican'], 'caribbean'],
   ['quebecois', /qu[eé]b|french[- ]canadian|acadian/, ['french', 'canadian'], 'french'],
   ['canadian', /canad|newfoundland|ontario|maritime|vancouver|toronto/, ['canadian', 'american'], 'north american'],
   ['british', /brit|english|england|london|cockney|\brp\b|received pron|yorkshire|lancash|manc|liverp|scouse|geordie|brummie|birmingham|midlands|west country|cornish|northern(?! ir)|estuary|\buk\b/, ['british'], 'british isles'],

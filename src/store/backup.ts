@@ -30,7 +30,7 @@ export async function exportPlay(playId: string, { withAudio = false, forCast = 
     format: 'offbook-play', version: 1,
     ...(forCast ? { play: { ...play, me: undefined, view: undefined,
       // Finished and deleted notes go from the cast's phones too.
-      binned: [...(play.binned ?? []), ...(play.notes ?? []).filter(n => n.done && !n.private).map(n => n.id)].slice(-1000),
+      binned: [...(play.binned ?? []), ...(play.notes ?? []).filter(n => n.done || n.private).map(n => n.id)].slice(-1000),
       // Passed on by a castmate, it is still the director's copy of that day.
       ...(play.received && play.view !== 'director' && play.copyAt !== undefined && (play.scriptAt ?? 0) <= play.copyAt && { updatedAt: play.copyAt }), received: undefined, copyAt: play.copyAt, notesAt: undefined, madeWith: undefined, notes: play.notes?.filter(n => !n.private && !n.done).map(n => ({ ...n, own: undefined })) }, madeWith: { voiceModel, acting, readDirections } } : { play: withAudio ? { ...play, madeWith: { voiceModel, acting } } : play, progress: [...(await getProgress(playId)).values()] }),
   })
@@ -193,7 +193,7 @@ export function mergePlays(mine: Play, theirs: Play, fromDirector = false, voice
   }
   // Neither copy as it was, so it is a new one. Whoever has the old one would otherwise be told there is nothing new in it.
   const said = (p: Play) => JSON.stringify([p.title, p.scenes, p.characters, p.narrator, p.notes])
-  return said(merged) === said(newer) ? merged : { ...merged, updatedAt: newer.updatedAt + 1 }
+  return { ...merged, updatedAt: Math.max(said(merged) === said(newer) ? newer.updatedAt : newer.updatedAt + 1, merged.scriptAt ?? 0) }
 }
 
 const sameTry = (a: Attempt) => `${a.at}|${a.mode}|${a.score}|${a.said}`
@@ -275,7 +275,7 @@ export async function importFile(file: Blob, { onProgress, onWarning, onPart }: 
   const own = !!data.madeWith && !!mine && !had && (mine.received ? (mine.scriptAt ?? 0) > (mine.copyAt ?? 0) : basedOn !== undefined && (mine.scriptAt ?? 0) > basedOn && mine.scriptAt !== mine.copyAt)
   if (own && mine!.received && (data.play.scriptAt ?? 0) <= (mine!.copyAt ?? 0)) Object.assign(data.play, { scriptAt: Math.max(mine!.scriptAt!, data.play.updatedAt + 1), scenes: keepScript(mine!, data.play) })
   const play = !mine ? data.play : had ? (sounds.length ? voicesFrom(mine, data.play) : mine) : adopt && mine.received && mine.view !== 'director' ? takeCastCopy(mine, data.play) : mergePlays(mine, data.play, !!data.madeWith, !!sounds.length)
-  if (data.madeWith && mine && !had && (mine.received ? ownCuts(mine, data.play) : data.play.scriptAt !== undefined && data.play.scriptAt !== mine.copyAt) && !sameScript(play, data.play)) onWarning?.('Your script was changed after this copy was made, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
+  if (data.madeWith && mine && !had && (mine.received ? ownCuts(mine, data.play) : data.play.scriptAt !== undefined && data.play.scriptAt !== mine.copyAt) && !sameScript(play, data.play)) onWarning?.('Your script has been changed since the one in this copy, so yours stays as it is. Any cuts or corrections in this file weren’t taken.')
   else if (own && basedOn !== mine!.scriptAt && !sameScript(play, mine!)) onWarning?.('The script in this copy was changed after yours, so it has replaced yours. What you corrected or cut since the last copy isn’t in it.')
   // Only good for telling which notes to drop from a copy already here.
   if (!mine && data.madeWith) delete play.binned

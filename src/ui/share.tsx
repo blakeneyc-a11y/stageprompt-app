@@ -69,7 +69,7 @@ export function ShareSheet({ play, onClose }: { play: Play; onClose: () => void 
       {sent === 'downloaded' && <Note kind="good">Saved to your downloads. Attach it to a message.</Note>}
       {ready && ready.blob.size > HEAVY && <p>Too big for most email. WhatsApp, AirDrop or a Drive link will take it.</p>}
       {problem && <Note kind="warn">{problem}</Note>}
-      {play.notes?.some(n => !n.private && !n.done) && <p>Your notes for the actors go with it, apart from the ones you’re keeping to yourself. Each actor sees their own.</p>}
+      {play.notes?.some(n => !n.private && !n.done) && <p>{play.view === 'director' ? 'Your notes for the actors go with it, apart from the ones you’re keeping to yourself.' : 'The notes for the actors go with it.'} Each actor sees their own.</p>}
       <p className="muted small">It holds the whole script, so keep it within the company.</p>
       <h3>3. Tell them what to do with it</h3>
       <div className="row"><Btn onClick={() => void invite()}>Send the instructions</Btn></div>

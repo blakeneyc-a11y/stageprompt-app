@@ -302,7 +302,9 @@ export function createSession(cfg: Config, deps: Deps): Session {
   /** Words I gave them that they didn't say back count as said, if the line comes out better for it. */
   const withGiven = (text: string, full: string, had: string, gave: string, said: string, g: Grade) => {
     const on = gave && said ? [had, gave, said].filter(Boolean).join(' ') : '', x = on ? mark(text, on) : g
-    return x.score > g.score ? { g: x, full: on } : { g, full }
+    // Most of them said back: they had their own go at those words, slips and all.
+    const twice = (y: Grade) => y.extras.reduce((a, e) => a + (e.restart ? countWords(e.said) : 0), 0)
+    return x.score > g.score && twice(x) - twice(g) <= countWords(gave) / 2 ? { g: x, full: on } : { g, full }
   }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
@@ -411,7 +413,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         if (had && said) { const alone = mark(text, said); if (alone.score > g.score) { g = alone; full = said } }
         if (g.calledForLine || (said && mark(text, said).calledForLine)) return 'line' as const
         // "What is it… line?" Keep the part they had and give them the rest.
-        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) return { kept: full.replace(LINE_AT_END, '') }
+        if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) { const k = full.replace(LINE_AT_END, ''); return { kept: withGiven(text, k, had, gave, said.replace(LINE_AT_END, ''), mark(text, k)).full } }
         if (!said) return 'nothing' as const
         ;({ g, full } = withGiven(text, full, had, gave, said, g))
         if (turn.length === 1) return record(item, g, wasPrompted, go)
@@ -526,7 +528,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
       // Once Next has been pressed, a check that fails is no reason to stop.
       const go = newGo(), raw = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e }), said = joined(line, text, raw)
       let g = mark(text, said)
-      const dried = driedAfter(said, text)
+      let dried = driedAfter(said, text)
+      if (dried && prompted && view.reveal === 1 && view.given) dried = withGiven(text, dried, carry.id === line.id ? carry.text : '', view.given.text, ` ${raw}`.replace(LINE_AT_END, '').trim(), mark(text, dried)).full
       if (!dried && !g.calledForLine && prompted && view.reveal === 1 && view.given) g = withGiven(text, said, carry.id === line.id ? carry.text : '', view.given.text, raw, g).g
       if (dried) g.calledForLine = true
       // They have pressed something since. What they said still counts.
@@ -572,7 +575,8 @@ export function createSession(cfg: Config, deps: Deps): Session {
           go = newGo()
           const raw = await hearThem(line, s.text, r), said = joined(line, s.text, raw)
           g = mark(s.text, said)
-          const dried = driedAfter(said, s.text)
+          let dried = driedAfter(said, s.text)
+          if (dried && prompted && view.reveal === 1 && view.given) dried = withGiven(s.text, dried, carry.id === line.id ? carry.text : '', view.given.text, ` ${raw}`.replace(LINE_AT_END, '').trim(), mark(s.text, dried)).full
           if (!dried && !g.calledForLine && prompted && view.reveal === 1 && view.given) g = withGiven(s.text, said, carry.id === line.id ? carry.text : '', view.given.text, raw, g).g
           if (dried) g.calledForLine = true
           if (r !== run) { if (final && said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }

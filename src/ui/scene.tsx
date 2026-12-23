@@ -111,8 +111,8 @@ export function ScenePage({ id, sceneId }: { id: string; sceneId: string }) {
   const found = findPlace(play, scene, sectionKey(scene, m.mode))
   const begin = (from?: Found) => void start(plan(play, scene, m.mode, how, data.progress, from))
   // In Cues and Build whatever comes before my line is spoken, even if it's mine too. In a run that goes only for a line that opens the section.
-  const opens = scene.items.find(i => isLine(i) && spoken(i)), cued = m.mode === 'cues' || m.mode === 'build' ? mine : m.mode === 'run' ? mine.filter(l => l === opens) : []
-  const cues = cued.flatMap(l => cueFor(scene, l.id, play.me, play).filter(isLine).slice(m.mode === 'run' ? -1 : 0))
+  const opens = scene.items.find(i => isLine(i) && spoken(i)), cued = m.mode === 'cues' || m.mode === 'build' ? mine : m.mode === 'run' || m.mode === 'offbook' ? mine.filter(l => l === opens) : []
+  const cues = cued.flatMap(l => cueFor(scene, l.id, play.me, play).filter(isLine).slice(m.mode === 'run' || m.mode === 'offbook' ? -1 : 0))
   const icon = m.mode === 'listen' ? 'play' : 'mic', busy = finding ? 'Finding voices…' : wait ? 'Waiting for the microphone…' : ''
   const mute = m.mode === 'listen' && silent(scene, settings.readDirections)
   const move = (d: number) => { const s = play.scenes[n + d]; if (s) go(playPath(id, `scene/${encodeURIComponent(s.id)}`), true) }

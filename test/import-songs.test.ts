@@ -1,5 +1,6 @@
 /** Titled scenes, songs, and names with a stop in them. */
 import { expect, test } from 'vitest'
+import { isLine } from '../src/core/types'
 import { quickRead } from '../src/importer/quick'
 import { makeDocx, makePdf, outline, par, run, type Row } from './import-helpers'
 
@@ -77,4 +78,19 @@ test('names above the speech, and scenes called only "The Kitchen" and "Monday"'
   const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(heading('Soup') + heading('A play by Nell Ames') + scene('The Kitchen', 'Early. A kettle on the stove.') + scene('Monday', 'Rain on the glass.') + scene('The Garden', 'Later the same day.')) })
   expect(play.characters.map(c => c.name.toLowerCase()).sort()).toEqual(['callum', 'joan'])
   expect(loud(play)).toHaveLength(36)
+})
+
+test.each([['MR. FRANK', 'MRS. FRANK'], ['TOM', 'TOMMY'], ['JO', 'JOAN'], ['SAM', 'SAMANTHA'], ['MR SMITH', 'MRS SMITH']])('%s and %s are two people', async (a, b) => {
+  const names = ['RUTH', a, b], says = ['Shut the door.', 'You shut it.', 'My hands are full.', 'They always are.', 'What time is it?', 'Nearly six.', 'Then sit.']
+  const seq = Array.from({ length: 60 }, (_, i): [string, string] => [names[i % 9 === 0 ? 0 : 1 + (i % 2)], says[i % 7]])
+  for (const list of ['', `CHARACTERS\nRUTH, a widow\n${a}, a baker\n${b}, a neighbour\n\nACT ONE\n\n`]) for (const lay of [([w, s]: [string, string]) => `${w}: ${s}`, ([w, s]: [string, string]) => `${w}\n${s}\n`]) {
+    const { play } = await quickRead({ text: list + seq.map(lay).join('\n') })
+    expect(play.characters).toHaveLength(3)
+  }
+})
+test.each([['WAITER', '(bowing) Your table, sir.', undefined], ['ALL', '(together) Surprise!', undefined], ['VOICE', 'The next train is for Ely.', 'i']] as [string, string, 'i' | undefined][])('%s, who speaks once, is not a scene', async (who, words, face) => {
+  const bold = ([w, s]: [string, string], f?: 'i') => `<w:p><w:pPr><w:spacing w:before="200"/></w:pPr>${run(w, 'b')}</w:p>` + par(run(s, f))
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(par(run('ACT ONE', 'b')) + [...talk, ...talk].map(t => bold(t)).join('') + bold([who, words], face) + [...talk, ...talk].map(t => bold(t)).join('')) })
+  expect(play.scenes.flatMap(s => s.items).filter(isLine)).toHaveLength(25)
+  expect(play.scenes.map(s => s.title.toUpperCase())).not.toContain(who)
 })

@@ -652,10 +652,13 @@ function findLayout(lines: TextLine[], front: Front): Layout {
 
   // "The Kitchen", over the direction that opens the scene and nothing said: a title, not somebody with one line.
   const named = tally(above)
+  const look = (i: number, h: Head) => `${h.label === h.label.toUpperCase()}${!!lines[i].bold}${!!lines[i].centred}`, looks = new Map<string, number>()
+  for (const [i, h] of above) if (named.get(nameKey(h.label))! > 2) looks.set(look(i, h), (looks.get(look(i, h)) ?? 0) + 1)
+  const usual = [...looks].sort((a, b) => b[1] - a[1])[0]?.[0]
   for (const [i, h] of above) {
-    if (!(lines[i].bold || lines[i].centred) || listed.find(h.label) || splitLabel(h.label).some(p => named.get(nameKey(p))! > 1)) continue
+    if (!(lines[i].bold || lines[i].centred) || listed.find(h.label) || isGroupName(h.label) || (look(i, h) === usual && (isBracketed(lines[i + 1].text) || !looksLikeDirection(lines[i + 1].text, front.entries.map(e => e.name.toUpperCase())))) || splitLabel(h.label).some(p => named.get(nameKey(p))! > 1)) continue
     let k = i + 1
-    while (k < lines.length && k < i + 8 && !above.has(k) && !beside.has(k) && (lines[k].italic || /^[([]/.test(lines[k].text))) k++
+    while (k < lines.length && k < i + 8 && !above.has(k) && !beside.has(k) && (lines[k].italic || isBracketed(lines[k].text))) k++
     if (k > i + 1 && above.has(k)) above.delete(i)
   }
 
@@ -783,7 +786,8 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
   // Two names that take turns are two people, however alike: MRS. HARDY and TOM HARDY.
   const turns = new Map<string, number>()
   order.forEach((k, i) => { const p = order[i - 1]; if (p && p !== k) { const t = [p, k].sort().join('|'); turns.set(t, (turns.get(t) ?? 0) + 1) } })
-  const apart = (a: string, b: string) => (listedFull.has(a) && listedFull.has(b)) || (turns.get([a, b].sort().join('|')) ?? 0) > 1
+  const courtesy = (k: string) => /^(MR|MRS|MS|MISS) /.exec(k)?.[1]
+  const apart = (a: string, b: string) => (listedFull.has(a) && listedFull.has(b)) || (courtesy(a) && courtesy(b) && courtesy(a) !== courtesy(b)) || (turns.get([a, b].sort().join('|')) ?? 0) > 1
   const kin = (a: string, b: string) => sameButForTitle(a, b) && !apart(a, b)
   /** One family shares a surname, so a short form only belongs to somebody when all it could mean are the same person. */
   const oneFamily = (a: string, b: string) => {
@@ -803,15 +807,15 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
       if (all.every((x, i) => sameButForTitle(x, one) && all.slice(i + 1).every(y => kin(x, y)))) for (const o of alike) if (root(o) !== root(k)) parent.set(root(o), root(k))
     }
     if (alike.length) continue
-    const slip = others.find(o => count.get(o)! >= 8 * count.get(k)! && k.length >= 4 && editDistance(o, k, 2) <= (k.length > 6 ? 2 : 1) && !/\d/.test(o + k))
+    const slip = others.find(o => !apart(o, k) && count.get(o)! >= 8 * count.get(k)! && k.length >= 4 && editDistance(o, k, 2) <= (k.length > 6 ? 2 : 1) && !/\d/.test(o + k))
     if (slip) { parent.set(root(k), root(slip)); continue }
     // MACB. can only be MACBETH, though LADY MACBETH holds the word too.
-    const cutShort = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => abbreviates(k, o) && (!count.has(o) || count.get(o)! * 8 > count.get(k)!))
+    const cutShort = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => !apart(o, k) && abbreviates(k, o) && (!count.has(o) || count.get(o)! * 8 > count.get(k)!))
     if (k.length <= 8 && cutShort.length === 1 && (listedFull.has(cutShort[0]) || /\s\p{L}$/u.test(k) || dotted(k, lines))) {
       if (count.has(cutShort[0])) parent.set(root(k), root(cutShort[0]))
       else printed.set(k, cutShort[0])
     } else if (k.length <= 5 && !k.includes(' ') && !CHORUS.test(k)) {
-      const longer = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => o.length > k.length + 1 && o.split(' ').some(w => w.startsWith(k) && w !== k))
+      const longer = [...new Set([...keys.filter(o => root(o) !== root(k)), ...fullForms])].filter(o => !apart(o, k) && o.length > k.length + 1 && o.split(' ').some(w => w.startsWith(k) && w !== k))
       const inHeads = longer.filter(o => count.has(o))
       if (inHeads.length === 1) parent.set(root(k), root(inHeads[0]))
       else if (longer.length === 1 && !lines.some(l => new RegExp(`\\b${k}\\b(?!\\.)`).test(l.text.slice(k.length + 1)))) printed.set(k, longer[0])

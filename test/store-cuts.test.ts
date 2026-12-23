@@ -148,3 +148,9 @@ for (const touched of [false, true]) it(`a note ticked off, sent, put back and s
   if (touched) { await step(p => ({ ...p, characters: p.characters.map(c => ({ ...c, pace: 1.2 })) }), 6000); actor = (await getPlay('p1'))! }
   expect(await send(p => saveNote(p, note), 5000)).toBe(1)
 })
+
+it('a note sent and then kept private goes from the actor who made the play', async () => {
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const first = await castFile(), actor = (await getPlay('p1'))!
+  await fresh(); await importFile(first); await update(p => ({ ...p, view: 'director' }), 1500); await update(p => saveNote(p, note), 3000); const one = await castFile(); await update(p => saveNote(p, { ...note, private: true }), 4000); const two = await castFile()
+  await fresh(); await savePlay(actor); await importFile(one); expect((await getPlay('p1'))!.notes).toHaveLength(1); await importFile(two); expect((await getPlay('p1'))!.notes ?? []).toHaveLength(0)
+})

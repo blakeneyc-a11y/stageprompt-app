@@ -215,3 +215,7 @@ describe('a play that says little', () => {
     expect(await cast(makePlay([person('Trader', 'female', 'middle', [], 'Scottish')], [['Trader']]))).toEqual({ Trader: 'Moira' })
   })
 })
+
+it.each([['New England', 'american'], ['American (New England)', 'american'], ['Italian-American', 'american'], ['West Indian', 'jamaican'], ['Indiana', 'american'], ['Indian', 'indian'], ['English', 'british'], ['Latin American', 'mexican']])('%s asks for a voice that is %s', (words, ask) => {
+  expect(JSON.stringify(readAccent(words)).toLowerCase()).toContain(ask)
+})

@@ -161,3 +161,26 @@ for (const mode of ['run', 'offbook', 'cues'] as const) for (const [name, first]
   await h.say(text.slice(text.indexOf(gave) + gave.length)); await tick()
   expect(h.attempts[0]).toEqual({ score: 100, prompted: true })
 })
+
+/** One line of mine, in whichever mode, with a way of waiting for the microphone. */
+async function alone(mode: 'run' | 'offbook' | 'cues' | 'build', text: string) {
+  const mine = L('ned', text), items = [L('ada', 'What did you do with it last night?'), mine, L('ada', 'I see.')]
+  const h = hands(items, { mode, help: 'hidden', step: 99, ...((mode === 'cues' || mode === 'build') && { lines: [{ scene: { id: 's', title: 'T', items }, line: mine }] }) } as Partial<Config>)
+  const mic = async () => { for (let i = 0; i < 6 && !h.listening(); i++) await h.end() }
+  h.s.start(); await tick(); await mic()
+  return { h, say: async (t: string) => { await h.say(t); await mic() } }
+}
+for (const mode of ['run', 'offbook', 'cues', 'build'] as const) {
+  it.each([['I never sold the horse to that man in the market.', 'I sold the horse to that man in the market'], ['You promised me you would wait until the morning came.', 'You told me you would wait until the morning came']])(`${mode}: given the opening of "%s", then a slip in those very words`, async (text, said) => {
+    const { h, say } = await alone(mode, text); await say('Line?'); await say(said)
+    expect(h.attempts[0].prompted).toBe(true); expect(h.attempts[0].score).toBeLessThan(90)
+  })
+  it(`${mode}: calls twice, carrying on each time from the words given`, async () => {
+    const text = 'I took the lantern down to the water before it was light, because nobody else would go.', bare = text.replace(/[.,]/g, '').split(' ')
+    const { h, say } = await alone(mode, text); await say('Line?')
+    const at = h.s.view().given!.text.split(' ').length; await say(`${bare.slice(at, at + 3).join(' ')}, line?`)
+    const gave = h.s.view().given!.text.replace(/[.,]/g, ''), rest = bare.slice(at + 3).join(' ')
+    await say(rest.startsWith(gave) ? rest.slice(gave.length) : rest)
+    expect(h.attempts[0]).toEqual({ score: 100, prompted: true })
+  })
+}
