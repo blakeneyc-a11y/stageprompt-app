@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chunkSpeech, cueFor, fade, initials, myLines, pickCues, recordAttempt, sceneStats, speeches, status, WAITS } from '../src/core/practice'
 import type { Attempt, Item, LineItem, LineProgress, Play, Scene } from '../src/core/types'
+import { spoken } from '../src/core/types'
 
 const line = (id: string, who: string | string[], t: string): LineItem => ({ id, kind: 'line', who: [who].flat(), segs: [{ k: 'say', t }] })
 const dir = (id: string, text: string): Item => ({ id, kind: 'dir', text })
@@ -133,4 +134,15 @@ describe('finding lines', () => {
     const play = { me: ['a'], scenes: [scene(line('1', 'a', JAQUES), line('2', 'b', JAQUES), line('3', 'a', 'Short.'))] } as Play
     expect(speeches(play).map(x => [x.line.id, x.words > 40])).toEqual([['1', true]])
   })
+})
+
+it('reading a solid line off the page doesn’t put off the day it is due', () => {
+  const at = (n: number, help: 'full' | 'hidden') => ({ at: n, mode: 'run' as const, score: 100, said: 'x', help, prompted: false })
+  const solid = { lineId: 'a', box: 4, due: 1000, attempts: [at(1, 'hidden')] }
+  expect(recordAttempt(solid, 'a', at(5000, 'full'))).toMatchObject({ box: 4, due: 1000 })
+  expect(recordAttempt(solid, 'a', at(5000, 'hidden')).due).toBeGreaterThan(5000)
+})
+it('a line that is only a dash is nothing to say', () => {
+  expect(spoken({ id: 'a', kind: 'line', who: ['x'], segs: [{ k: 'say', t: '—' }] })).toBe('')
+  expect(spoken({ id: 'a', kind: 'line', who: ['x'], segs: [{ k: 'say', t: '— no —' }] })).toBe('— no —')
 })

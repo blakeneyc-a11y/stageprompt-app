@@ -27,7 +27,7 @@ export function MyView({ play, scene }: { play: Play; scene: Scene }) {
     <div key={c.id} className="myview" style={{ '--gel': gel(c.colour) } as CSSProperties}>
       {views.length > 1 && <h2>{c.name}</h2>}
       <p className="lead">{view.t}</p>
-      {view.want && <p className="want"><b>What you want</b> {view.want.replace(/^./u, x => x.toUpperCase())}.</p>}
+      {view.want && <p className="want"><b>What you want</b> {view.want.replace(/^./u, x => x.toUpperCase()).replace(/([.!?…])?$/, m => m || '.')}</p>}
     </div>
   ))}</>
 }
@@ -58,7 +58,7 @@ export function MyPart({ play, update }: { play: Play; update: Update }) {
         const wants = staged.scenes.flatMap(s => { const v = s.views?.[c.id]; return v?.want && s.items.some(i => isMine(i, [c.id])) ? [{ s, want: v.want }] : [] })
         return (
           <article key={c.id} style={{ '--gel': gel(c.colour) } as CSSProperties}>
-            <header><Tile c={c} open={.45} /><div><h2>{c.name}</h2><Btn icon="edit" onClick={() => setLook(c.id)}>Change the mouth</Btn></div></header>
+            <header><Tile c={c} open={.45} /><div><h2>{c.name}</h2><Btn icon="edit" aria-label={`Change the mouth for ${c.name}`} onClick={() => setLook(c.id)}>Change the mouth</Btn></div></header>
             {c.bio ? <BioText play={play} bio={c.bio} mine /> : c.description && <p className="lead">{c.description}</p>}
             {wants.length > 0 && <><h3>What you want, section by section</h3><ol className="wants">{wants.map(({ s, want }) => <li key={s.id}><a href={`#/${playPath(play.id, `scene/${encodeURIComponent(s.id)}`)}`}><b>{s.title}</b><span>{want.replace(/^./u, x => x.toUpperCase())}</span></a></li>)}</ol></>}
           </article>

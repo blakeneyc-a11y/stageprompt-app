@@ -95,7 +95,7 @@ export async function fill(label: string | RegExp, value: string) {
 }
 export async function send() { const f = document.querySelector('form')!; await act(async () => { f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) }); await pause(3) }
 /** Waits for my turn and types a line. */
-export async function say(text: string) { await until(() => document.querySelector('.typing input'), 'my turn'); await fill('Type your line', text); await send() }
+export async function say(text: string) { await until(() => document.querySelector('.typing input[placeholder^=Type]'), 'my turn'); await fill('Type your line', text); await send() }
 
 /** A stand-in for ElevenLabs. */
 export function fakeEleven(over: (path: string, init: RequestInit) => Response | undefined = () => undefined) {

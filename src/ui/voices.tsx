@@ -6,7 +6,9 @@ import { asStaged } from '../core/practice'
 import { isLine, spoken } from '../core/types'
 import { estimateDirecting, withNotes, withoutNotes } from '../importer/direct'
 import { applyCast, candidates, castPlay } from '../voice/casting'
-import { planScene } from '../voice/lineaudio'
+import { audioKeys } from '../store/db'
+import { settingsFor } from '../store/settings'
+import { keysFor, planScene } from '../voice/lineaudio'
 import { AboutSheet, LookSheet, Study } from './bio'
 import { CreditsLeft } from './credits'
 import { byLines } from './cast'
@@ -129,6 +131,9 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
   const staged = useMemo(() => asStaged(play), [play]), everything = useMemo(() => staged.scenes.flatMap(s => s.items), [staged])
   const order = useMemo(() => byLines(play).map(r => r.c.id), [play]), rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
   const reader = play.characters.find(c => c.id === about)
+  /** Whether it came with recorded voices. */
+  const [brought, setBrought] = useState<boolean>()
+  useEffect(() => { let on = true; audioKeys().then(have => { if (on) setBrought([...keysFor(play, settingsFor(play))].some(k => have.has(k))) }, () => { if (on) setBrought(false) }); return () => { on = false } }, [play])
   const rows: { id: string; name: string; brief: VoiceBrief; voice?: CastVoice; colour: string; about?: string; lips?: Lips; n?: number; pace?: number }[] = [
     // Mine first, then whoever says the most.
     ...[...play.characters].sort((a, b) => Number(!!play.me?.includes(b.id)) - Number(!!play.me?.includes(a.id)) || rank(a.id) - rank(b.id)).map(c => ({ id: c.id, name: c.name, brief: c.brief, voice: c.voice, colour: gel(c.colour), about: c.description, lips: lipsFor(c), n: c.colour, pace: c.pace })),
@@ -141,7 +146,8 @@ export function Cast({ play, update, casting }: { play: Play; update: Update; ca
       {casting.problem && <Note kind="warn">{casting.problem}</Note>}
       {said && <Note kind="warn">{said}</Note>}
       {lost && <Note kind="warn">That speed couldn’t be saved. This device may be out of room.</Note>}
-      {!keys.elevenlabs && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
+      {!keys.elevenlabs && brought && <Note>You’ll hear the voices that were recorded for this play. To change one, or record any that are missing, you’d need an ElevenLabs key of your own. <a href="#/settings">Add your key</a></Note>}
+      {!keys.elevenlabs && brought === false && <Note>Add your ElevenLabs key and I’ll cast everyone from the descriptions below. For now you’ll hear this device’s voices. <a href="#/settings">Add your key</a></Note>}
       <CreditsLeft />
       <Direction play={play} update={update} />
       <Study play={play} update={update} />

@@ -53,7 +53,7 @@ export function PlayPage({ id, tab: asked }: { id: string; tab: string }) {
           <BackTo play={play} progress={progress} />
         </div>
       </div>
-      <nav className="tabs" aria-label="Play">
+      <nav className="tabs" aria-label="Play" ref={showTab}>
         {TABS.map(([k, name]) => <a key={k} href={`#/${playPath(id, k)}`} aria-current={tab === k ? 'page' : undefined}>{name || (parts.length > 1 ? 'My parts' : parts[0].name)}{k === 'script' && flags > 0 && <span className="count">{flags}<span className="vh"> to check</span></span>}</a>)}
       </nav>
       {casting.busy && tab !== 'cast' && <Note>{casting.busy}</Note>}
@@ -191,6 +191,9 @@ function Script({ play, progress, update }: Loaded & { update: (f: (p: Play) => 
   )
 }
 
+/** On a narrow phone the tabs run off the side, so the one they're on is brought into view. */
+const showTab = (nav: HTMLElement | null) => { const on = nav?.querySelector<HTMLElement>('[aria-current]'); if (nav && on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2 }
+
 /** In the editor, directions inside a line are written in [square brackets]. */
 const toText = (l: LineItem) => l.segs.map(s => (s.k === 'dir' ? `[${s.t.replace(/^\s*[([]|[)\]]\s*$/g, '')}]` : s.t)).join(' ')
 export const toSegs = (t: string): LineItem['segs'] => t.split(/(\[[^\]]*\])/).map(x => x.trim()).filter(Boolean).map(x => (/^\[.*\]$/s.test(x) ? { k: 'dir' as const, t: `(${x.slice(1, -1).trim()})` } : { k: 'say' as const, t: x }))
@@ -232,7 +235,7 @@ function Editor({ play, scene, item, after, onClose, onAdd, update }: { play: Pl
     setTries(tries + 1)
     // New words wait for Save. For the words as they stand the take is kept now, since it's about to be paid for.
     if (sameWords) await change(items => items.map(i => (i.id === item.id && isLine(i) ? { ...i, take: next.take, ...(next.acting && { acting: next.acting }) } : i)), () => {})
-    await hear(next)
+    void hear(next)
   }
   const addAfter = () => {
     const next = () => onAdd(who || (play.me?.[0] ?? play.characters[0].id), item.page)

@@ -114,7 +114,8 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
   const through = b.mode === 'run' || b.mode === 'offbook'
   const counts = [b.lines && (!v.step || v.total > 1) && `${Math.min(v.at + 1, v.total)} of ${v.total}`, v.step && v.step.total > 1 && `step ${v.step.at + 1} of ${v.step.total}`]
 
-  useEffect(() => { setTyped('') }, [v.item, v.target])
+  // What they typed goes with the line. Anything typed ahead, while the cue is still playing, stays.
+  useEffect(() => (yours ? () => setTyped('') : undefined), [v.item, v.target])
   const page = useRef<HTMLElement>(null)
   // A long speech may have been scrolled; the next line starts at the top.
   useLayoutEffect(() => { if (page.current) page.current.scrollTop = 0 }, [v.item, v.target, v.phase === 'feedback'])
@@ -187,9 +188,10 @@ function Live({ b, v, s, onLeave }: { b: Booking; v: View; s: Session; onLeave: 
             <b>{v.last.grade.score}%</b> {v.last.grade.score >= 100 ? 'Your last line was word perfect' : showLast ? <Marked grade={v.last.grade} /> : <span className="slips">{slips(v.last)}</span>}
           </button>
         )}
-        {v.phase === 'yours' && !b.listener && !b.live && (
-          <form className="typing" onSubmit={e => { e.preventDefault(); if (typed.trim()) { setTyped(''); s.typed(typed) } }}>
-            <input autoFocus aria-label="Type your line" placeholder="Type your line" value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit">Check</Btn>
+        {/* Always there when typing: taking the box away between lines would put an iPhone's keyboard away too. */}
+        {!b.listener && !b.live && b.mode !== 'listen' && (
+          <form className="typing" onSubmit={e => { e.preventDefault(); if (v.phase === 'feedback') s.next(); else if (v.phase === 'yours' && typed.trim()) { setTyped(''); s.typed(typed) } }}>
+            <input autoFocus aria-label="Type your line" placeholder={v.phase === 'yours' ? 'Type your line' : 'Wait for your cue'} value={typed} onChange={e => setTyped(e.target.value)} autoComplete="off" autoCorrect="off" spellCheck={false} /><Btn kind="main" type="submit" disabled={v.phase !== 'yours'}>Check</Btn>
           </form>
         )}
         {v.phase === 'feedback'

@@ -278,6 +278,8 @@ function friendly(e: unknown, signal?: AbortSignal): unknown {
     if (e.status === undefined || e.status >= 500) return new ScriptError('busy', 'Claude is busy just now. Try again in a minute; what’s done so far is kept.', cause)
     return new ScriptError('failed', `Claude couldn’t take that request: ${detail.slice(0, 200)}`, cause)
   }
+  // "Stream ended without…": the answer stopped half-way.
+  if (e instanceof sdk.AnthropicError) return new ScriptError('offline', 'The connection dropped. Carry on when you’re back online; what’s done so far is kept.', cause)
   return e
 }
 

@@ -158,7 +158,7 @@ function textSource(name: string, bytes: Uint8Array, text: string): Source {
 // ---------- Word ----------
 
 type Node = {
-  type: string; children?: Node[]; value?: string; isBold?: boolean; isItalic?: boolean; isAllCaps?: boolean; isSmallCaps?: boolean
+  type: string; children?: Node[]; value?: string; isBold?: boolean; isItalic?: boolean; isAllCaps?: boolean; isSmallCaps?: boolean; isStrikethrough?: boolean
   styleName?: string | null; alignment?: string | null; indent?: { start?: string | null; firstLine?: string | null } | null
 }
 
@@ -189,6 +189,8 @@ function docxLines(doc: Node): TextLine[] {
     if (n.type === 'tab') return [{ t: '\t', i, b }]
     if (n.type === 'break') return [{ t: '\n', i, b }]
     if (n.type === 'run') {
+      // Crossed out in Word is out of the play.
+      if (n.isStrikethrough) return []
       const caps = n.isAllCaps || n.isSmallCaps
       const inner = (n.children ?? []).flatMap(c => runs(c, !!n.isItalic, !!n.isBold))
       return caps ? inner.map(r => ({ ...r, t: r.t.toUpperCase() })) : inner
@@ -218,6 +220,9 @@ function docxLines(doc: Node): TextLine[] {
   }
   const walk = (n: Node) => {
     if (n.type === 'paragraph') return push(runs(n), n)
+    // A whole script laid out inside a table cell is still a page of paragraphs.
+    const paras = (c: Node): Node[] => (c.children ?? []).flatMap(p => (p.type === 'paragraph' ? [p] : paras(p)))
+    if (n.type === 'tableRow' && (n.children ?? []).filter(c => paras(c).some(p => runs(p).some(r => r.t.trim()))).length === 1 && Math.max(...n.children!.map(c => paras(c).length)) > 1) return n.children!.forEach(walk)
     if (n.type === 'tableRow') {
       // Scripts typed in a two-column table: name in one cell, speech in the next.
       const cells = (n.children ?? []).map(c => {
@@ -374,6 +379,14 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
     }
     ordered = merged.map(m => m.sort((a, b) => a.x - b.x))
   }
+  // Everything after goes by how far in from the margin a line starts, so each column is measured from its own.
+  const shift = new Map<Run[], number>()
+  if (ordered === rows && jumps) {
+    const cols: Run[][][] = [[]]
+    rows.forEach((row, i) => { if (i && y(row) - y(rows[i - 1]) > 200 && row[0].x > rows[i - 1][0].x + 60) cols.push([]); cols.at(-1)!.push(row) })
+    const edge = (c: Run[][]) => Math.min(...c.map(r => r[0].x)), first = edge(cols[0])
+    for (const c of cols.slice(1)) for (const r of c) shift.set(r, edge(c) - first)
+  }
   const drops = ordered.slice(1).map((r, i) => y(ordered[i]) - y(r)).filter(d => d > 0).sort((a, b) => a - b)
   const leading = (drops.length < 10 ? usual : undefined) ?? drops[Math.floor(drops.length * 0.35)] ?? 12
   return ordered.map((row, i): TextLine => {
@@ -391,17 +404,17 @@ export function pageLines(runs: Run[], page: number, usual?: number): TextLine[]
       } else cells.push({ x: r.x, t: r.t })
       text += r.t
     })
-    const last = row.at(-1)!
+    const last = row.at(-1)!, over = shift.get(row) ?? 0
     const drop = i ? y(ordered[i - 1]) - y(row) : Infinity
     const solid = row.filter(r => /[\p{L}\d]/u.test(r.t))
     const every = (re: RegExp) => solid.length > 0 && solid.every(r => re.test(r.font))
     return {
       text: text.replace(/ *\t[ \t]*/g, '\t').replace(/ {2,}/g, ' ').trim(),
-      page, x: row[0].x, right: last.x + last.w,
+      page, x: row[0].x - over, right: last.x + last.w - over,
       gap: drop > leading * 1.22 || drop < 0,
       italic: every(ITALIC), bold: every(BOLD),
       ...withLead(solid.map(r => ({ t: r.t, face: r.font, italic: ITALIC.test(r.font), bold: BOLD.test(r.font) }))),
-      ...(cells.length > 1 && { cells }),
+      ...(cells.length > 1 && { cells: cells.map(c => ({ ...c, x: c.x - over })) }),
     }
   }).filter(l => l.text)
 }

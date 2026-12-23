@@ -629,7 +629,9 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
   const kin = (a: string, b: string) => sameButForTitle(a, b) && !apart(a, b)
   /** One family shares a surname, so a short form only belongs to somebody when all it could mean are the same person. */
   const oneFamily = (a: string, b: string) => {
-    const all = [...new Set([a, b, ...keys.filter(o => sameButForTitle(o, a) || sameButForTitle(o, b))])]
+    // MARY and MARY FINCH: only another Mary could confuse them, not Mr. Finch. Mr. Finch himself needs a closer look.
+    const short = coreName(a).length <= coreName(b).length ? a : b, bare = coreName(short) === short
+    const all = [...new Set([a, b, ...keys.filter(o => sameButForTitle(o, short) || (!bare && (sameButForTitle(o, a) || sameButForTitle(o, b))))])]
     return all.every((x, i) => all.slice(i + 1).every(y => kin(x, y)))
   }
 
@@ -637,6 +639,11 @@ function foldNames(count: Map<string, number>, front: Front, lines: TextLine[], 
     const others = keys.filter(o => o !== k && root(o) !== root(k))
     const alike = others.filter(o => sameButForTitle(o, k))
     if (new Set(alike.map(root)).size === 1 && oneFamily(k, alike[0])) { parent.set(root(k), root(alike[0])); continue }
+    // MISS FINCH, FINCH and GWENDOLEN FINCH: one woman if the cast list has only one Finch.
+    if (alike.length && !alike.some(o => apart(o, k)) && [...listedFull].filter(e => sameButForTitle(e, k)).length === 1) {
+      const all = [k, ...alike], one = [...listedFull].find(e => sameButForTitle(e, k))!
+      if (all.every((x, i) => sameButForTitle(x, one) && all.slice(i + 1).every(y => kin(x, y)))) for (const o of alike) if (root(o) !== root(k)) parent.set(root(o), root(k))
+    }
     if (alike.length) continue
     const slip = others.find(o => count.get(o)! >= 8 * count.get(k)! && k.length >= 4 && editDistance(o, k, 2) <= (k.length > 6 ? 2 : 1) && !/\d/.test(o + k))
     if (slip) { parent.set(root(k), root(slip)); continue }
@@ -1021,7 +1028,12 @@ export function looksLikeDirection(text: string, names: string[]): boolean {
 type Vocabulary = { whole: Set<string>; hyphened: Set<string> }
 function vocabulary(lines: TextLine[]): Vocabulary {
   const whole = new Set<string>(), hyphened = new Set<string>()
-  for (const l of lines) for (const w of l.text.toLowerCase().match(/[\p{L}'’]+(?:-[\p{L}'’]+)*/gu) ?? []) (w.includes('-') ? hyphened : whole).add(w)
+  lines.forEach((l, i) => {
+    // The two halves of a word broken over a line ("remem-", "ber") aren't words that prove anything.
+    const text = l.text.toLowerCase(), broken = /\p{L}[-\u00ad\u00ac]$/u
+    const from = i && broken.test(lines[i - 1].text) ? text.replace(/^[\p{L}'’]+/u, '') : text
+    for (const w of (broken.test(from) ? from.replace(/[\p{L}'’-]+[-\u00ad\u00ac]$/u, '') : from).match(/[\p{L}'’]+(?:-[\p{L}'’]+)*/gu) ?? []) (w.includes('-') ? hyphened : whole).add(w)
+  })
   return { whole, hyphened }
 }
 

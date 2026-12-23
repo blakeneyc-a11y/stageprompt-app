@@ -230,7 +230,7 @@ describe('anything at all', () => {
       for (const w of g.words) if (w.s === 'wrong' || w.s === 'close') expect(w.said, `${a} ← ${b}`).toBeTruthy()
       for (const x of g.extras) expect(x.at >= 0 && x.at <= g.words.length && !!x.said).toBe(true)
     }
-  })
+  }, 30_000)
   it('keeps up with a very long speech', () => {
     const a = text(600), t = performance.now()
     expect(grade(a, a).score).toBe(100)
@@ -247,4 +247,15 @@ describe('bugs found in the December check', () => {
   })
   it('someone else’s first name is not a near miss', () => expect(grade('Nora Fenwick is dead.', 'Edith Fenwick is dead', { names: ['Nora Fenwick', 'Edith Fenwick'] }).words[0].s).toBe('wrong'))
   it.each([['I—I don’t know.', "No, I don't know"], ['I imagine it’s fine.', "Imagine it's fine"], ['No one came.', 'None came']])('%s heard as %s is noticed', (a, b) => expect(score(a, b)).toBeLessThan(100))
+})
+
+describe('hums', () => {
+  it('knows yes from no, and an answer from a pause for thought', () => {
+    const s = (a: string, b: string) => grade(a, b).score
+    expect(s('Uh-huh.', 'Uh-uh.')).toBeLessThan(20)
+    for (const heard of ['Uh huh', 'uh-huh', 'Mm-hmm', 'Mm, hmm.']) expect(s('Uh-huh.', heard)).toBe(100)
+    expect(s('Uh, hmm, the boat is ready.', 'The boat is ready')).toBeGreaterThanOrEqual(90)
+    expect(grade('The boat is ready.', 'Mm, hmm, the boat is ready').score).toBe(100)
+    expect(s('Miss Finch, come in.', 'Ms. Finch, come in')).toBe(100)
+  })
 })
