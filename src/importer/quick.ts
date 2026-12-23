@@ -587,7 +587,7 @@ const CHORUS = /^(?:THE )?(?:MEN|WOMEN|CHORUS|CROWD|BOYS|GIRLS|CHILDREN|VOICES|O
 
 const NOT_NAMES = new Set(('YES NO OH AH WELL NOW THEN HERE THERE GOOD FINE RIGHT OKAY OK SORRY PLEASE THANKS WHAT WHY WHO WHERE WHEN HOW NEVER ALWAYS NOTHING EXACTLY LISTEN LOOK WAIT STOP ' +
   'HELLO GOODBYE GOD CHRIST JESUS DAMN PERHAPS MAYBE REALLY TRUE TIME PLACE SETTING SCENE ACT NOTE NOTES TITLE AUTHOR CREDIT PAUSE SILENCE BEAT BLACKOUT CURTAIN MUSIC SOUND LIGHTS LIGHT CUT FADE ENTER EXIT EXEUNT ' +
-  'END THE A AN AND BUT SO IF I IT HE SHE THEY WE YOU THIS THAT TODAY TOMORROW YESTERDAY INTERMISSION INTERVAL CHARACTERS CAST CONTINUED MORE').split(' '))
+  'END THE A AN AND BUT SO IF I IT HE SHE THEY WE YOU THIS THAT TODAY TOMORROW YESTERDAY INTERMISSION INTERVAL CHARACTERS CAST CONTINUED MORE').split(' ').concat('AT RISE', 'AT CURTAIN'))
 
 /** Believed as names when they keep coming back, or when the cast list has them. */
 const SOFT = new Set('MORE FIN HE SHE I YOU WE THEY GOD CHRIST JESUS TIME AUTHOR WHO SILENCE LIGHT'.split(' '))
@@ -680,7 +680,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   lines.forEach((l, i) => {
     // A bracket somebody forgot to close mustn't swallow the rest of the play.
     if (open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
-    if (beside.has(i) && (!l.lead || (open > 0 && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead.length)))) && !l.gap && (open > 0 || (l.italic && !slanted && stops.get(i) !== ':') || (colons && stops.get(i) === '.'))) beside.delete(i)
+    if (beside.has(i) && (!l.lead || (open > 0 && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead.length)))) && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
     if (beside.has(i) && open > 0) open = 0
     open = Math.max(0, open + (l.text.match(/[([]/g)?.length ?? 0) - (l.text.match(/[)\]]/g)?.length ?? 0))
   })

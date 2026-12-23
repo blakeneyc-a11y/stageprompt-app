@@ -73,7 +73,7 @@ it('changing a voice stops the recording of the old one', async () => {
   vi.stubGlobal('fetch', async (u: string, init: RequestInit) => { if (String(u).includes('/v1/text-to-speech')) { calls.push(`made ${u}`); await held; return new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'audio/mpeg' } }) } return real(u, init) })
   const p = voiced(); p.scenes[0].items.push(...Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, kind: 'line' as const, who: ['c2'], segs: [{ k: 'say' as const, t: `Another thing about the lamp, number ${i}.` }] })))
   await db.savePlay(p); await open('/play/p1/cast'); await press('Record them now'); await see(/Recording 0 of/)
-  await press(/^Change voice for Agnes/); await press(/^Use Voice/); let_go(); await pause(80)
+  await press(/^Change voice for Agnes/); await press(/^Use Voice/); await pause(60); let_go(); await pause(80)
   expect(calls.filter(c => c.startsWith('made')).length).toBeLessThan(5)
   expect(page()).not.toContain('Recording ')
 })

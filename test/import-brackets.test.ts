@@ -107,3 +107,8 @@ test('page numbers pasted in from a PDF go, the short last page’s too, and the
   expect(said).toHaveLength(110)
   expect(said.filter(l => /\d/.test(l))).toEqual([])
 })
+test('"AT RISE: …" and "*Projection: …*" are directions, not people (Word)', async () => {
+  const p = [par(run('SCENE ONE', 'b')), par(run('AT RISE: The shed, before dawn. TED is asleep in a chair.')), ...talk.map(([n, s]) => par(run(`${n}: ${s}`))), par(run('PROJECTION: a map of the allotments.', 'i')), ...talk.map(([n, s]) => par(run(`${n}: ${s}`)))]
+  const { play } = await quickRead({ name: 'k.docx', bytes: makeDocx(p.join('')) })
+  expect(play.characters.map(c => c.name.toUpperCase())).toEqual(['TED', 'MAUREEN'])
+})
