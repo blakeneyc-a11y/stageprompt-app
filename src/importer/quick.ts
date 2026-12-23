@@ -51,6 +51,8 @@ function ownLeads(lines: TextLine[]): TextLine[] {
   const openings = (l: TextLine) => new Set([l.lead && bare(l.lead), /^([^\t:]{1,40})[\t:]/.exec(l.text)?.[1]?.trim()].filter((t): t is string => !!t))
   for (const l of lines) for (const t of openings(l)) seen.set(t, (seen.get(t) ?? 0) + 1)
   return lines.map(l => {
+    // "(**RUTH** picks up the parcel.)": the bracket came first, so the name is the direction's.
+    if (l.lead && /^[([]/.test(l.text)) return { ...l, lead: undefined, acts: undefined }
     if (!l.lead || (seen.get(bare(l.lead)) ?? 0) > 2) return l
     const name = [...seen].filter(([t, n]) => n > 2 && t.length < l.lead!.length && l.text.startsWith(t) && /^\s*[\t:.]/.test(l.text.slice(t.length))).map(([t]) => t).sort((a, b) => b.length - a.length)[0]
     return name ? { ...l, lead: name } : l
@@ -227,10 +229,12 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
     // "Mrs. Lawrence I" fits as well, but only the name itself comes back every time.
     for (const [l, could] of fits) { const best = could.sort((a, b) => times.get(b.t)! - times.get(a.t)! || a.off - b.off)[0]; if (best && times.get(best.t)! >= 3) full.set(l, best.t) }
   }
+  const tabbed = new Map<string, number>()
+  for (const l of lines) if (l.cells && l.cells[0].t.length <= 30 && (columns.get(at(l.cells[1].x)) ?? 0) >= 5) tabbed.set(l.cells[0].t.trim(), (tabbed.get(l.cells[0].t.trim()) ?? 0) + 1)
   return lines.map(l => {
     const name = full.get(l)
     if (name) return { ...l, text: `${name}\t${l.text.slice(name.length).trim()}` }
-    if (!l.cells || l.cells[0].t.length > 30 || (columns.get(at(l.cells[1].x)) ?? 0) < 5) return l
+    if (!l.cells || l.cells[0].t.length > 30 || ((columns.get(at(l.cells[1].x)) ?? 0) < 5 && ((tabbed.get(l.cells[0].t.trim()) ?? 0) < 3 || /^\s*(?:[/&+,]|and\b)/i.test(l.cells[1].t)))) return l
     const first = l.cells[0].t.trim()
     return l.text.startsWith(first) && !l.text.startsWith(`${first}\t`) ? { ...l, text: `${first}\t${l.text.slice(first.length).trim()}` } : l
   })
@@ -593,7 +597,7 @@ function headAlone(l: TextLine): Head | undefined {
   const named = l.lead && l.lead.length < l.text.length ? l.lead.replace(/[:.\s]+$/, '') : ''
   if (named && labelOk(named)) {
     // "**Dev** *(softly)*" over what he says.
-    const aside = l.text.slice(l.lead!.length).trim()
+    const aside = l.text.slice(l.lead!.length).trim().replace(/(?<=[)\]])\s*:$/, '')
     return isBracketed(aside) && (re(PLAIN_NAME, '').test(named) || re(CAPS_NAME, '').test(named)) ? { label: named, aside: realAside(aside), rest: '', cont: CONT.test(aside) } : undefined
   }
   const cont = CONT.test(l.text)
@@ -606,7 +610,7 @@ function headAlone(l: TextLine): Head | undefined {
 function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   // A bracket closed but never opened here: the end of a direction, "(He looks at\nANN.) I know her."
   if ((l.acts && !/[:.]$/.test(l.lead!) && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead!.length))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
-  if (l.lead && l.lead.length < l.text.length) {
+  if (l.lead && l.lead.length < l.text.length && !/^[([]/.test(l.text)) {
     const label = l.lead.replace(/[:.\s–—-]+$/, '')
     const rest = l.text.slice(l.lead.length).replace(/^\s*(?:[:.](?!\.))?\s*(?:[–—-](?=\s))?\s*/, '')
     if (labelOk(label) && rest && (re(PLAIN_NAME, '').test(label) || re(CAPS_NAME, '').test(label))) return { label, rest }
@@ -634,9 +638,10 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     if (front.lines.has(i)) return
     const a = headAlone(l), next = lines[i + 1]
     if (a && next && !headingOf(next.text) && !(i < 12 && lines.slice(i + 1, i + 5).some(x => byline(x.text))) && !(front.lines.size && i < Math.min(...front.lines))) above.set(i, a)
-    if (a) return
+    // "**George** (singing)" alone on its line suits either layout, so it waits to see which one this is.
+    if (a && !(a.aside && l.lead)) return
     const b = headBeside(l)
-    if (b) beside.set(i, b)
+    if (b) beside.set(i, a ? { ...b, rest: a.aside! } : b)
   })
   // A direction that wraps just before a name: "(She crosses to / OWEN. He turns away." Nobody speaks inside a bracket or in the directions' own slant.
   const slanted = [...beside.keys()].filter(i => lines[i].italic).length > beside.size * 0.3
@@ -645,7 +650,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   lines.forEach((l, i) => {
     // A bracket somebody forgot to close mustn't swallow the rest of the play.
     if (open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
-    if (beside.has(i) && !l.lead && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
+    if (beside.has(i) && (!l.lead || (open > 0 && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead.length)))) && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
     if (beside.has(i) && open > 0) open = 0
     open = Math.max(0, open + (l.text.match(/[([]/g)?.length ?? 0) - (l.text.match(/[)\]]/g)?.length ?? 0))
   })
@@ -698,7 +703,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     // A name too long for its column stands over its speech, out where the other names are.
     const margin = median([...beside.keys()].map(i => lines[i].x)), often = tally(above)
     for (const [i, h] of above)
-      if (Math.abs(lines[i].x - margin) < 3 && lines[i + 1].x > lines[i].x + 12 && !lines[i + 1].gap && !lines[i + 1].italic && (often.get(nameKey(h.label))! >= 2 || listed.find(h.label))) beside.set(i, h)
+      if (!beside.has(i) && Math.abs(lines[i].x - margin) < 3 && lines[i + 1].x > lines[i].x + 12 && !lines[i + 1].gap && !lines[i + 1].italic && (often.get(nameKey(h.label))! >= 2 || listed.find(h.label))) beside.set(i, h)
   }
   const other: Map<number, Head> = style === 'above' ? beside : above
 
@@ -762,7 +767,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   const order = [...main].sort((a, b) => a[0] - b[0]).map(([, h]) => nameKey(h.label))
   const names = foldNames(tally(main), front, lines, order)
   // A few speeches set the other way still count when the name is one we know well.
-  const heard = (h: Head) => { const all = splitLabel(h.label); return all.length > 0 && all.every(p => names.exact(p) !== undefined) }
+  const heard = (h: Head) => { const all = splitLabel(h.label); return all.length > 0 && all.every(p => names.exact(p) !== undefined || isGroupName(p)) }
   for (const [i, h] of other)
     if (!main.has(i) && heard(h) && (style === 'beside' || /^[^\t.]{2,40}[:\t]/.test(lines[i].text))) main.set(i, h)
   const seen: number[] = []
@@ -981,7 +986,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const rel = (l: TextLine) => (afloat ? 0 : l.x - xAt(l.page))
   const tol = kind === 'pdf' ? 7 : 5
   // Second lines show whether speeches hang, or open with an indent.
-  const second = body.map(i => (style === 'above' ? i + 2 : i + 1)).filter(i => i < span.to && !heads.has(i) && !heads.has(i - 1 + (style === 'above' ? 0 : 1)) && !lines[i].gap && !lines[i].italic && !headingOf(lines[i].text)).map(i => rel(lines[i]))
+  const second = body.map(i => (style === 'above' ? i + 2 : i + 1)).filter(i => i < span.to && !heads.has(i) && !heads.has(i - 1 + (style === 'above' ? 0 : 1)) && !lines[i].gap && !lines[i].italic && !/^[([]/.test(lines[i].text) && !headingOf(lines[i].text)).map(i => rel(lines[i]))
   const hang = second.length > (style === 'beside' ? 0 : 2) && second.filter(d => Math.abs(d - median(second)) <= tol).length > second.length * 0.5 ? median(second) : 0
   const hangs = Math.abs(hang) > tol
   const speechAt = (d: number) => Math.abs(d - hang) <= tol || (!hangs && Math.abs(d) <= tol) || (hangs && style === 'above' && Math.abs(d) <= tol)
@@ -1080,6 +1085,8 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     const p = para
     para = undefined
     const bracketed = isBracketed(p.text)
+    // Nothing said yet but "(fondly)": what follows is still the first thing said, however it reads.
+    const begun = heard && !lastLine()?.segs.every(s => s.k === 'dir' && /[\p{L}\d]/u.test(s.t))
     if (CUE.test(p.text)) return direct(p.text, p.page)
     const outside = p.text.replace(/[([][^)\]]*[)\]]/g, ' ').trim(), judged = /\p{L}/u.test(outside) ? outside : p.text
     const styled = p.style && /direction|action|stage|slug|scene/i.test(p.style) ? true : p.style && /dialog|speech|lyric|parenthetical/i.test(p.style) ? false : undefined
@@ -1094,7 +1101,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     else if (songX !== undefined && Math.abs(rel(lines[p.i]) - songX) <= tol && !p.italic) dir = false
     else if (indents && p.indent === 'other' && !(slanted && !p.italic)) dir = (heard && !(leaning && !p.italic && !looksLikeDirection(p.text, capsNames))) || Math.abs(rel(lines[p.i]) - dirX) <= tol
     else if (italics && p.italic) dir = true
-    else if (!heard) dir = false
+    else if (!begun) dir = false
     // Where directions are in italics, plain print out at the margin is the speech picking up again.
     else if (indents && hangs && p.indent === 'none' && style === 'beside') dir = !italics || looksLikeDirection(p.text, [...capsNames, ...letterNames])
     else if (p.gap && !sureIndents && apartMeansDirection && !SPOKEN.test(p.text)) dir = true
