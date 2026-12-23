@@ -98,3 +98,12 @@ test('a slanted direction that opens with a rank is nobody’s line (Word)', asy
   const said = outline((await quickRead({ name: 'j.docx', bytes: makeDocx(p.join('')) })).play)
   expect(said.filter(l => /goes to the window/.test(l) && !l.startsWith('['))).toEqual([])
 })
+test('page numbers pasted in from a PDF go, the short last page’s too, and the names beside them stay', async () => {
+  const lines: string[] = [], say = ['It’s easing off and there is nothing whatever you can', 'do about it now.', 'Look at the church.', 'What does that say?', 'Leeks.', 'I saw that.', 'Saw what?']
+  let n = 0
+  for (let k = 0; k < 110; k++) { for (const l of [['ANNA', 'JOEL'][k % 2], ...(k % 3 ? [say[2 + (k % 5)]] : [say[0], say[1]])]) { lines.push(l); if (lines.length % 31 === 30) lines.push(String(++n)) } }
+  const said = outline((await quickRead({ text: 'SCENE ONE\n' + lines.join('\n') })).play)
+  expect(n).toBeGreaterThan(6)
+  expect(said).toHaveLength(110)
+  expect(said.filter(l => /\d/.test(l))).toEqual([])
+})

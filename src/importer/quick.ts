@@ -153,7 +153,8 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   })
   for (const r of runs) {
     // Scenes that are only numbered begin after somebody has finished speaking. Pages turn anywhere.
-    if (r.length >= 3 && even(r.map(x => x.i)) && !r.some(x => lines[x.i].bold || lines[x.i].centred) && (r.some((x, k) => k > 0 && !/[.!?…)\]”"’'—-]$/.test(lines[x.i - 1].text)) || r.filter(x => !lines[x.i].gap).length > r.length / 2)) for (const x of r) drop.add(x.i)
+    // The last page stops where the play does.
+    if (r.length >= 3 && (even(r.map(x => x.i)) || (r.length > 3 && even(r.slice(0, -1).map(x => x.i)) && r.at(-1)!.i - r.at(-2)!.i < median(r.slice(1).map((x, k) => x.i - r[k].i)))) && !r.some(x => lines[x.i].bold || lines[x.i].centred) && (r.some((x, k) => k > 0 && !/[.!?…)\]”"’'—-]$/.test(lines[x.i - 1].text)) || r.filter(x => !lines[x.i].gap).length > r.length / 2)) for (const x of r) drop.add(x.i)
   }
   // A running head stands beside its page number, on the same line or the next, and the number goes up each time.
   const headed = new Map<string, { n: number; at: number[] }[]>()
@@ -166,7 +167,9 @@ function withoutPastedPages(lines: TextLine[]): TextLine[] {
   })
   // "NARRATOR 1" to "NARRATOR 5", speaking in turn, count up too. But pages lie a page apart, and no number comes round again.
   const turned = (all: { n: number; at: number[] }[]) => new Set(all.map(x => x.n)).size > all.length * 0.8 && median(all.slice(1).map((x, k) => x.at[0] - all[k].at[0])) >= 6
-  for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && turned(all) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
+  // A name at the top of a page stands in the middle of others too.
+  const lone = (t: string, n: number) => lines.filter(l => l.text.toLowerCase().trim() === t).length <= n * 2
+  for (const [t, all] of headed) if (!headingOf(t.toUpperCase()) && turned(all) && lone(t, all.length) && all.length >= (t.split(' ').length < 3 ? 6 : 3) && all.slice(1).filter((x, k) => x.n > all[k].n && x.n <= all[k].n + 2).length >= (all.length - 1) * 0.8) for (const x of all) for (const i of x.at) drop.add(i)
   const shape = (t: string) => t.toLowerCase().replace(/^\d{1,4}\s+|\s+\d{1,4}$/g, '').trim(), at = new Map<string, number[]>()
   lines.forEach((l, i) => { if (l.text.length < 70 && /\p{L}{2}/u.test(l.text) && !ownNumber(l.text)) at.set(shape(l.text), [...(at.get(shape(l.text)) ?? []), i]) })
   const heads: number[][] = []
@@ -677,7 +680,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   lines.forEach((l, i) => {
     // A bracket somebody forgot to close mustn't swallow the rest of the play.
     if (open > 0 && !lines.slice(i, i + 6).some(x => /^[^([]*[)\]]/.test(x.text))) open = 0
-    if (beside.has(i) && (!l.lead || (open > 0 && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead.length)))) && !l.gap && (open > 0 || (l.italic && !slanted) || (colons && stops.get(i) === '.'))) beside.delete(i)
+    if (beside.has(i) && (!l.lead || (open > 0 && /^[ ,'’]*\p{Ll}/u.test(l.text.slice(l.lead.length)))) && !l.gap && (open > 0 || (l.italic && !slanted && stops.get(i) !== ':') || (colons && stops.get(i) === '.'))) beside.delete(i)
     if (beside.has(i) && open > 0) open = 0
     open = Math.max(0, open + (l.text.match(/[([]/g)?.length ?? 0) - (l.text.match(/[)\]]/g)?.length ?? 0))
   })
