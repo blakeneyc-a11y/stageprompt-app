@@ -45,8 +45,20 @@ export type QuickItems = {
 
 type Options = { paged?: boolean; scanned?: boolean; kind?: Source['kind']; /** Read every line as part of the play. */ whole?: boolean }
 
+/** "JOAN<tab>I **know**." and "**JOAN** **Never** mind.": the first face runs on past the name into the speech. The name is the part that other lines open with too. */
+function ownLeads(lines: TextLine[]): TextLine[] {
+  const seen = new Map<string, number>(), bare = (t: string) => t.replace(/[:.\s–—-]+$/, '')
+  const openings = (l: TextLine) => new Set([l.lead && bare(l.lead), /^([^\t:]{1,40})[\t:]/.exec(l.text)?.[1]?.trim()].filter((t): t is string => !!t))
+  for (const l of lines) for (const t of openings(l)) seen.set(t, (seen.get(t) ?? 0) + 1)
+  return lines.map(l => {
+    if (!l.lead || (seen.get(bare(l.lead)) ?? 0) > 2) return l
+    const name = [...seen].filter(([t, n]) => n > 2 && t.length < l.lead!.length && l.text.startsWith(t) && /^\s*[\t:.]/.test(l.text.slice(t.length))).map(([t]) => t).sort((a, b) => b.length - a.length)[0]
+    return name ? { ...l, lead: name } : l
+  })
+}
+
 export function quickItems(source: TextLine[], opts: Options = {}): QuickItems {
-  const lines = nameNumbers(sideBySide(spacedNames(withColumns(withoutCueNumbers(withoutPremiere(withoutFurniture(opts.paged ? source.map(tidyLine) : withoutPastedPages(source.map(tidyLine)), opts.paged ?? false))), opts.kind === 'pdf'))))
+  const lines = ownLeads(nameNumbers(sideBySide(spacedNames(withColumns(withoutCueNumbers(withoutPremiere(withoutFurniture(opts.paged ? source.map(tidyLine) : withoutPastedPages(source.map(tidyLine)), opts.paged ?? false))), opts.kind === 'pdf')))))
   const front = castList(lines)
   const layout = findLayout(lines, front)
   const span = opts.whole ? { from: 0, to: lines.length } : playSpan(lines, layout, front)
@@ -636,6 +648,15 @@ function findLayout(lines: TextLine[], front: Front): Layout {
     const n = new Map<string, number>()
     for (const h of heads.values()) for (const p of splitLabel(h.label)) n.set(nameKey(p), (n.get(nameKey(p)) ?? 0) + 1)
     return n
+  }
+
+  // "The Kitchen", over the direction that opens the scene and nothing said: a title, not somebody with one line.
+  const named = tally(above)
+  for (const [i, h] of above) {
+    if (!(lines[i].bold || lines[i].centred) || listed.find(h.label) || splitLabel(h.label).some(p => named.get(nameKey(p))! > 1)) continue
+    let k = i + 1
+    while (k < lines.length && k < i + 8 && !above.has(k) && !beside.has(k) && (lines[k].italic || /^[([]/.test(lines[k].text))) k++
+    if (k > i + 1 && above.has(k)) above.delete(i)
   }
 
   const letters = new Map<string, number>()

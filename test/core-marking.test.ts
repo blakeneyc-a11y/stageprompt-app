@@ -46,6 +46,7 @@ describe('accents as they are printed', () => {
     ['’E left ’is ’at at ’ome.', 'He left his hat at home.'],
     ['She shoulda told somebody ’fore she went.', 'She should’ve told somebody before she went.'],
     ['He tole me yer leavin’.', 'He told me you’re leaving.'],
+    ['You ’member it, ’less I’m wrong.', 'You remember it, unless I’m wrong.'],
     ['I didnae see him, and I cannae help ye.', 'I didn’t see him, and I can’t help you.'],
   ])('%s', (line, said) => { expect(grade(line, said).score).toBeGreaterThanOrEqual(96) })
   it('still minds a different word', () => {

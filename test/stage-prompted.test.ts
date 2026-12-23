@@ -134,3 +134,30 @@ it('two speeches in one go, prompted in both', async () => {
   await h.say('I took the lantern, line'); await mic(); await h.say('down to the water before it was light. The boat had gone, line'); await mic(); await h.say('and so had every oar we owned.'); await tick()
   expect(h.attempts.map(a => a.prompted)).toEqual([true, true])
 })
+
+const THREE = () => [...TWO().slice(0, 4), L('ada', 'No.'), L('ned', 'It is the truth and you know it is the truth.'), L('ada', 'I see.')]
+const BOTH = 'I took the lantern down to the water before it was light. The boat had gone, and so had every oar we owned.'
+for (const how of ['a short cue', 'Next', 'Back']) it(`the marks come in after ${how}: still prompted`, async () => {
+  const h = hands(THREE(), { mode: 'offbook', help: 'hidden' } as Partial<Config>)
+  h.s.start(); await tick(); await h.end()
+  h.s.prompt(); await tick(); await h.end(); h.s.prompt(); await tick(); for (let i = 0; i < 6 && !h.listening(); i++) await h.end()
+  const t = await h.stopTalking()
+  if (how === 'Next') h.s.next(); else if (how === 'Back') h.s.back(); else await h.end()
+  await tick(); await t.marks(BOTH); await tick()
+  expect(h.attempts).toEqual([{ score: 100, prompted: true }, { score: 100, prompted: true }])
+})
+it('a second call that comes in late keeps the first', async () => {
+  const h = hands(THREE(), { mode: 'offbook', help: 'hidden' } as Partial<Config>), mic = async () => { for (let i = 0; i < 6 && !h.listening(); i++) await h.end() }
+  h.s.start(); await tick(); await h.end(); await h.say('I took the lantern, line'); await mic()
+  const t = await h.stopTalking(); await h.end(); await tick(); await t.marks('down to the water before it was light. The boat had gone, line'); await mic()
+  await h.say('and so had every oar we owned.'); await tick()
+  expect(h.attempts).toEqual([{ score: 100, prompted: true }, { score: 100, prompted: true }])
+})
+for (const mode of ['run', 'offbook', 'cues'] as const) for (const [name, first] of [['part-way', 'I took the lantern, line?'], ['at once', 'Line?'], ['twice in a row', 'I took the lantern, line? Line?']] as const) it(`${mode}: calls ${name}, then carries on after the words given`, async () => {
+  const mine = L('ned', 'I took the lantern down to the water before it was light.'), items = [L('ada', 'Where did you go last night?'), mine, L('ada', 'I see.')]
+  const h = hands(items, { mode, help: 'hidden', ...(mode === 'cues' && { lines: [{ scene: { id: 's', title: 'T', items }, line: mine }] }) } as Partial<Config>), mic = async () => { for (let i = 0; i < 6 && !h.listening(); i++) await h.end() }
+  h.s.start(); await tick(); await mic(); await h.say(first); await mic()
+  const bare = (t: string) => t.toLowerCase().replace(/[^a-z ]/g, '').trim(), text = 'i took the lantern down to the water before it was light', gave = bare(h.s.view().given!.text)
+  await h.say(text.slice(text.indexOf(gave) + gave.length)); await tick()
+  expect(h.attempts[0]).toEqual({ score: 100, prompted: true })
+})

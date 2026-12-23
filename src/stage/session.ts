@@ -299,6 +299,11 @@ export function createSession(cfg: Config, deps: Deps): Session {
     const full = `${carry.text} ${said}`
     return mark(text, said).score > mark(text, full).score ? said : full
   }
+  /** Words I gave them that they didn't say back count as said, if the line comes out better for it. */
+  const withGiven = (text: string, full: string, had: string, gave: string, said: string, g: Grade) => {
+    const on = gave && said ? [had, gave, said].filter(Boolean).join(' ') : '', x = on ? mark(text, on) : g
+    return x.score > g.score ? { g: x, full: on } : { g, full }
+  }
   const mark = (text: string, said: string) => grade(text, said, { strict: settings.strict, names: namesIn(text, play) })
 
   async function feedback(r: number): Promise<'again' | 'next'> {
@@ -397,6 +402,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
         let start = 0
         for (const l of turn) { const end = start + count(spoken(l)); if (start < to && end > from) fed.lines.add(l.id); start = end }
       }
+      const told = fed.lines, gave = wasPrompted && shown === 1 && view.given && !!view.given.mid === !!had ? view.given.text : ''
       const settle = (said: string) => {
         if (!go.said && r === run) go.help = help
         let full = had ? `${had} ${said}` : said
@@ -407,13 +413,15 @@ export function createSession(cfg: Config, deps: Deps): Session {
         // "What is it… line?" Keep the part they had and give them the rest.
         if (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && (g.score < SLIP || restOf(text, full.replace(LINE_AT_END, '')))) return { kept: full.replace(LINE_AT_END, '') }
         if (!said) return 'nothing' as const
+        ;({ g, full } = withGiven(text, full, had, gave, said, g))
         if (turn.length === 1) return record(item, g, wasPrompted, go)
-        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), fed.lines.has(turn[n].id), go))
+        const parts = shareOut(turn.map(spoken), full).map((mineOnly, n) => record(turn[n], mark(spoken(turn[n]), mineOnly), told.has(turn[n].id), go))
         return parts.reduce((a, b) => (b.grade.score < a.grade.score ? b : a))
       }
       const giveUpAndPrompt = (kept = had) => launch(async r2 => {
         at = here
         carry = { id: item.id, text: kept }
+        fed = { id: item.id, lines: told }
         set({ item, before: lineBefore(items, here), at: here, partial: '', target: turn.length > 1 ? text : undefined, reveal: shown })
         await giveLine(item, text, r2, kept)
         await scene(r2, true)
@@ -450,6 +458,7 @@ export function createSession(cfg: Config, deps: Deps): Session {
                 missed = item.id
                 void steady(r).then(() => launch(async r2 => {
                   at = here
+                  fed = { id: item.id, lines: told }
                   set({ item, before: lineBefore(items, here), at: here, partial: '', target: turn.length > 1 ? text : undefined, reveal: shown, cue: false, notice: AGAIN })
                   await scene(r2, wasPrompted)
                 }), () => {})
@@ -515,8 +524,10 @@ export function createSession(cfg: Config, deps: Deps): Session {
       skipCue = false
       set({ item: line, before: cue.at(-1), cue: false })
       // Once Next has been pressed, a check that fails is no reason to stop.
-      const go = newGo(), said = joined(line, text, await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e }))
-      const g = mark(text, said), dried = driedAfter(said, text)
+      const go = newGo(), raw = await hearThem(line, text, r).catch(e => { if (hurry && !(e instanceof Stale)) return ''; throw e }), said = joined(line, text, raw)
+      let g = mark(text, said)
+      const dried = driedAfter(said, text)
+      if (!dried && !g.calledForLine && prompted && view.reveal === 1 && view.given) g = withGiven(text, said, carry.id === line.id ? carry.text : '', view.given.text, raw, g).g
       if (dried) g.calledForLine = true
       // They have pressed something since. What they said still counts.
       if (r !== run) { if (said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
@@ -559,9 +570,10 @@ export function createSession(cfg: Config, deps: Deps): Session {
         told = false
         for (;;) {
           go = newGo()
-          const said = joined(line, s.text, await hearThem(line, s.text, r))
+          const raw = await hearThem(line, s.text, r), said = joined(line, s.text, raw)
           g = mark(s.text, said)
           const dried = driedAfter(said, s.text)
+          if (!dried && !g.calledForLine && prompted && view.reveal === 1 && view.given) g = withGiven(s.text, said, carry.id === line.id ? carry.text : '', view.given.text, raw, g).g
           if (dried) g.calledForLine = true
           if (r !== run) { if (final && said && !g.calledForLine) record(line, g, prompted, go); throw new Stale() }
           if (said || unclear) silences = 0
@@ -744,7 +756,7 @@ export function roughCut(first: string, rest: string, said: string[]): number {
   for (let cut = 0; cut <= h.length; cut++) { const n = before[cut] + after[h.length - cut] - Math.abs(cut - share) / (h.length + 1) / 2; if (n > most) { most = n; best = cut } }
   return best
 }
-const LINE_AT_END = /[\s,.?!…—-]+(?:(?:sorry|oh|yes|damn|what[’']?s (?:my|the)(?: next)?|can i have (?:my|the)|give me (?:my|the))[\s,.?!…—-]+)*(line|line,? please|prompt(?:,? please)?)[.?!]*$/i
+const LINE_AT_END = /[\s,.?!…—-]+(?:(?:sorry|oh|yes|damn|what[’']?s (?:my|the)(?: next)?|can i have (?:my|the)|give me (?:my|the))[\s,.?!…—-]+)*(line|line,? please|prompt(?:,? please)?)(?:[\s,.?!…—-]+(?:sorry|please|line|prompt))*[.?!]*$/i
 /** Half a line, then "line?": what they had of it. */
 const driedAfter = (said: string, text: string) => (LINE_AT_END.test(said) && !LINE_AT_END.test(text) && restOf(text, said.replace(LINE_AT_END, '')) ? said.replace(LINE_AT_END, '') : undefined)
 /** What was still to come when they stopped. They stopped where the opening of the line best holds what they said: the same word may well come round again later. */

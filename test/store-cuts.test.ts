@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, isLine, spoken, type CastVoice, type LineProgress, type Play } from '../src/core/types'
 import { removeNote, saveNote, setCut } from '../src/core/director'
 import { exportPlay, importFile } from '../src/store/backup'
@@ -136,4 +136,15 @@ for (const how of ['ticked off', 'deleted']) it(`the maker has two devices: a no
   await fresh(); await importFile(phone1); await update(p => ({ ...p, me: ['c1'] }), 3000); await importFile(phone2); const ids = async () => (await getPlay('p1'))!.notes?.map(n => n.id)
   expect(await ids()).toEqual(['n2']); const laptop = await own()
   await fresh(); await savePlay(phone); await importFile(laptop); expect(await ids()).toEqual(['n2'])
+})
+
+for (const touched of [false, true]) it(`a note ticked off, sent, put back and sent again reaches the actor who made the play${touched ? ', who changed something in between' : ''}`, async () => {
+  const now = (n: number) => vi.spyOn(Date, 'now').mockImplementation(() => n), step = async (f: (p: Play) => Play, t: number) => { const m = now(t); await update(f, t); m.mockRestore() }
+  await savePlay(base({ me: ['c1'], updatedAt: 1000 })); const first = await castFile(); let actor = (await getPlay('p1'))!
+  await fresh(); await importFile(first); await step(p => ({ ...p, view: 'director' }), 1500); let director = (await getPlay('p1'))!
+  const send = async (f: (p: Play) => Play, t: number) => { await fresh(); await savePlay(director); await step(f, t); director = (await getPlay('p1'))!; const b = await castFile(); await fresh('k'); await savePlay(actor); await importFile(b); actor = (await getPlay('p1'))!; return actor.notes?.length ?? 0 }
+  expect(await send(p => saveNote(p, note), 3000)).toBe(1)
+  expect(await send(p => saveNote(p, { ...note, done: true }), 4000)).toBe(0)
+  if (touched) { await step(p => ({ ...p, characters: p.characters.map(c => ({ ...c, pace: 1.2 })) }), 6000); actor = (await getPlay('p1'))! }
+  expect(await send(p => saveNote(p, note), 5000)).toBe(1)
 })

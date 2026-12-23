@@ -149,6 +149,8 @@ export type Play = {
   received?: boolean
   /** `updatedAt` of the last cast copy taken in, so opening it again, or an older one, doesn't undo what was done here since. */
   copyAt?: number
+  /** For whoever made the play: the date of the last copy opened from the director, whose notes these are. */
+  notesAt?: number
   /** When the script itself was last changed here: words, cuts, who says what. A new voice or mouth doesn't count. */
   scriptAt?: number
   source?: { file: string; readBy: 'claude' | 'quick'; at: number }

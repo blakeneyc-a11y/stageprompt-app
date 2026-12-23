@@ -64,3 +64,17 @@ test('a direction after a line that ends on a stressed word is not a song', asyn
   const body = [...talk, ...talk].map(P).join('') + par(run('JOAN: I was '), run('there.', 'i')) + par(run('Rain against the glass. A long quiet.', 'i')) + talk.map(P).join('')
   expect(loud((await quickRead({ name: 'a.docx', bytes: makeDocx(body) })).play)).toContain('joan: i was there.')
 })
+
+test.each([['a tab', '', '\t'], ['a bold name and a tab', 'b', '\t'], ['a bold name and a colon', 'b', ': ']])('a word in bold near the start of a speech, after %s', async (_, face, sep) => {
+  const one = ([w, s]: [string, string], bold?: string) => par(run(w, face as 'b') + run(sep) + (bold ? run(s.split(bold)[0]) + run(bold, 'b') + run(s.split(bold)[1]) : run(s)))
+  const body = [...talk, ...talk].map(t => one(t)).join('') + one(['CALLUM', 'I know that.'], 'know') + one(['JOAN', 'Never do that.'], 'Never') + one(['CALLUM', 'I was only looking.'], 'I') + talk.map(t => one(t)).join('')
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(body) }), out = loud(play)
+  expect(play.characters).toHaveLength(2)
+  expect(out).toEqual(expect.arrayContaining(['callum: i know that.', 'joan: never do that.', 'callum: i was only looking.']))
+})
+test('names above the speech, and scenes called only "The Kitchen" and "Monday"', async () => {
+  const scene = (t: string, d: string) => par(run(t, 'b')) + par(run(d, 'i')) + [...talk, ...talk].map(upper).join('')
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(heading('Soup') + heading('A play by Nell Ames') + scene('The Kitchen', 'Early. A kettle on the stove.') + scene('Monday', 'Rain on the glass.') + scene('The Garden', 'Later the same day.')) })
+  expect(play.characters.map(c => c.name.toLowerCase()).sort()).toEqual(['callum', 'joan'])
+  expect(loud(play)).toHaveLength(36)
+})
