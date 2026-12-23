@@ -600,7 +600,7 @@ function headAlone(l: TextLine): Head | undefined {
 
 function headBeside(l: TextLine): (Head & { plain?: string }) | undefined {
   // A bracket closed but never opened here: the end of a direction, "(He looks at\nANN.) I know her."
-  if (CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
+  if ((l.acts && !/[:.\t]\s*$/.test(l.text.slice(0, l.lead!.length + 1))) || CUE.test(l.text) || /^[^([]*[)\]]/.test(l.text)) return undefined
   if (l.lead && l.lead.length < l.text.length) {
     const label = l.lead.replace(/[:.\s–—-]+$/, '')
     const rest = l.text.slice(l.lead.length).replace(/^\s*(?:[:.](?!\.))?\s*(?:[–—-](?=\s))?\s*/, '')

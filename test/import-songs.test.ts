@@ -135,3 +135,17 @@ test('a PDF with no full stops: the italic direction under a speech is not said'
   const { play } = await quickRead({ name: 'a.pdf', bytes: await makePdf(pages) })
   expect([...said(play, 'tom'), ...said(play, 'maya')].filter(s => /looks at him|long silence|coat on|Rain/.test(s))).toEqual([])
 })
+
+test.each([['CLIVE: …', (n: string) => n.toUpperCase(), ':'], ['Clive …', (n: string) => n, '']] as [string, (n: string) => string, string][])('**Clive** *comes in* is a direction, though names in bold also head the speeches (%s)', async (_, name, end) => {
+  const say: [string, string][] = [['Clive', 'It’s one of the good ones.'], ['Moira', 'We haven’t got any good ones.'], ['Clive', 'Then why is it lit?'], ['Moira', 'You want to turn it off at the wall.']]
+  const acts: [string, string][] = [['Clive', 'comes in, putting on his coat.'], ['Moira', 'holds out the ticket. He takes it.'], ['Clive', 'and Moira stack the chairs.']]
+  const T = Array.from({ length: 10 }, () => say).flat()
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(T.map(([n, s], i) => par(run(name(n) + end, 'b'), run(' ' + s)) + (i % 8 === 3 ? par(run(name(acts[(i >> 3) % 3][0]), 'b'), run(' ' + acts[(i >> 3) % 3][1], 'i')) : '')).join('')) })
+  expect(outline(play).filter(l => /^(clive|moira).*(putting on his coat|holds out the ticket|stack the chairs)/.test(l))).toEqual([])
+  expect(play.scenes.flatMap(s => s.items).filter(isLine)).toHaveLength(40)
+})
+test('a song in italics after a bold name is still sung', async () => {
+  const body = [...talk, ...talk].map(([n, s]) => par(run(n, 'b'), run(' ' + s))).join('')
+  const { play } = await quickRead({ name: 'a.docx', bytes: makeDocx(body + par(run('CALLUM', 'b'), run(' Oh, the frost came down on Monday', 'i')) + body) })
+  expect(loud(play)).toContain('callum: oh, the frost came down on monday')
+})
