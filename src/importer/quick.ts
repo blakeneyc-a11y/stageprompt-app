@@ -231,10 +231,14 @@ function withColumns(lines: TextLine[], print: boolean): TextLine[] {
   }
   const tabbed = new Map<string, number>()
   for (const l of lines) if (l.cells && l.cells[0].t.length <= 30 && (columns.get(at(l.cells[1].x)) ?? 0) >= 5) tabbed.set(l.cells[0].t.trim(), (tabbed.get(l.cells[0].t.trim()) ?? 0) + 1)
+  // Where a capital name and a small space open line after line, somebody who speaks only once or twice is set the same way.
+  const usual = lines.filter(l => l.cells && (tabbed.get(l.cells[0].t.trim()) ?? 0) >= 3 && CAPS_ALONE.test(l.cells[0].t.trim())), out = median(usual.map(l => l.x))
+  const house = print && usual.length >= 10 && usual.length > lines.length * 0.15
+  const once = (l: TextLine) => house && !l.italic && Math.abs(l.x - out) < 3 && CAPS_ALONE.test(l.cells![0].t.trim()) && labelOk(l.cells![0].t.trim())
   return lines.map(l => {
     const name = full.get(l)
     if (name) return { ...l, text: `${name}\t${l.text.slice(name.length).trim()}` }
-    if (!l.cells || l.cells[0].t.length > 30 || ((columns.get(at(l.cells[1].x)) ?? 0) < 5 && ((tabbed.get(l.cells[0].t.trim()) ?? 0) < 3 || /^\s*(?:[/&+,]|and\b)/i.test(l.cells[1].t)))) return l
+    if (!l.cells || l.cells[0].t.length > 30 || ((columns.get(at(l.cells[1].x)) ?? 0) < 5 && (((tabbed.get(l.cells[0].t.trim()) ?? 0) < 3 && !once(l)) || /^\s*(?:[/&+,]|and\b)/i.test(l.cells[1].t)))) return l
     const first = l.cells[0].t.trim()
     return l.text.startsWith(first) && !l.text.startsWith(`${first}\t`) ? { ...l, text: `${first}\t${l.text.slice(first.length).trim()}` } : l
   })
@@ -303,7 +307,7 @@ function nameNumbers(lines: TextLine[]): TextLine[] {
     if (n === undefined) return
     const digits = /\d/.test(l.text), before = lines[i - 1], after = lines[i + 1]
     // A stray page number falls anywhere; a scene ends before its number.
-    const alone = l.gap || l.bold || l.centred || /^(?:Heading|Title)/.test(l.style ?? '') || (!digits && !!before && /[.!?…)\]”"—-]$/.test(before.text))
+    const alone = l.gap || l.bold || l.centred || /^(?:heading|title)/i.test(l.style ?? '') || (!digits && !!before && /[.!?…)\]”"—-]$/.test(before.text))
     if (!after || !alone || (digits && before && !/[.!?…)\]”"—-]$/.test(before.text) && !l.bold && next > 1)) return
     if (n === next || (n === 1 && next > 2)) { at.push(i); next = n + 1 }
   })
@@ -691,7 +695,7 @@ function findLayout(lines: TextLine[], front: Front): Layout {
   const plainRepeat = plain.filter(h => besideCount.get(nameKey(h.label))! >= 3).length
   const believePlain = plainRepeat >= 4 && plainRepeat >= plain.length * 0.5 && plainRepeat > lines.length * 0.04
   for (const [i, h] of beside)
-    if (h.plain === '.' && !(believePlain && (besideCount.get(nameKey(h.label))! >= 2 || listed.find(h.label)))) beside.delete(i)
+    if (h.plain === '.' && !(believePlain && splitLabel(h.label).every((p, _, all) => besideCount.get(nameKey(p))! >= 2 || !!listed.find(p) || (all.length > 1 && isGroupName(p))))) beside.delete(i)
 
   const score = (heads: Map<number, Head>) => {
     const n = tally(heads)
@@ -965,6 +969,8 @@ function pageMedian(lines: TextLine[], at: number[], where = (l: TextLine) => l.
 
 type Para = { text: string; page: number; i: number; indent: 'speech' | 'other' | 'none'; italic: boolean; gap: boolean; /** No white space above, but the line before ended early. */ soft: boolean; style?: string }
 
+const HEADED = /^heading/i
+
 function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: number }, kind?: Source['kind']) {
   const { heads, style, names } = layout
   const body = [...heads.keys()].filter(i => i >= span.from && i < span.to)
@@ -986,7 +992,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const rel = (l: TextLine) => (afloat ? 0 : l.x - xAt(l.page))
   const tol = kind === 'pdf' ? 7 : 5
   // Second lines show whether speeches hang, or open with an indent.
-  const second = body.map(i => (style === 'above' ? i + 2 : i + 1)).filter(i => i < span.to && !heads.has(i) && !heads.has(i - 1 + (style === 'above' ? 0 : 1)) && !lines[i].gap && !lines[i].italic && !/^[([]/.test(lines[i].text) && !headingOf(lines[i].text)).map(i => rel(lines[i]))
+  const second = body.map(i => (style === 'above' ? i + 2 : i + 1)).filter(i => i < span.to && !heads.has(i) && !heads.has(i - 1 + (style === 'above' ? 0 : 1)) && !lines[i].gap && !lines[i].italic && !/^[([]/.test(lines[i].text) && !CUE.test(lines[i].text) && !headingOf(lines[i].text)).map(i => rel(lines[i]))
   const hang = second.length > (style === 'beside' ? 0 : 2) && second.filter(d => Math.abs(d - median(second)) <= tol).length > second.length * 0.5 ? median(second) : 0
   const hangs = Math.abs(hang) > tol
   const speechAt = (d: number) => Math.abs(d - hang) <= tol || (!hangs && Math.abs(d) <= tol) || (hangs && style === 'above' && Math.abs(d) <= tol)
@@ -1074,11 +1080,15 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
   const few = (f: (l: TextLine) => unknown) => rest.filter(f).length < Math.max(3, rest.length * 0.08)
   const rareBold = few(l => l.bold && !isBracketed(l.text) && l.text.length > 70), rareCentre = few(l => l.centred && l.text.length > 70)
   const hasScenes = lines.slice(span.from, span.to).some(l => headingOf(l.text)?.scene)
-  const plate = (l?: TextLine) => !!l && !l.italic && !!(l.bold || l.centred)
+  /** Set in Word's own "Heading 2". Not where the names are set that way. */
+  const headed = (l: TextLine) => !namesHeaded && HEADED.test(l.style ?? ''), namesHeaded = body.some(i => HEADED.test(lines[i].style ?? '')) || rest.filter(l => HEADED.test(l.style ?? '')).length > (span.to - span.from) * 0.2
+  const plate = (l?: TextLine) => !!l && !l.italic && !!(l.bold || l.centred || headed(l))
   /** A title opens something: a name or a direction comes next. A sign or a telegram read aloud has the rest of the speech after it, a song its next line. */
   const opensNext = (i: number) => { const n = lines[i + 1]; return (heard || !!para) && !(plate(lines[i - 1]) && !heads.has(i - 1)) && !!n && (heads.has(i + 1) || !!n.italic || /^[([]/.test(n.text) || looksLikeDirection(n.text, namesUp)) }
-  const titled = (l: TextLine) => ((l.bold && rareBold) || (l.centred && rareCentre)) && (l.gap || paras) && !l.italic && l.text.length < 60 && !isBracketed(l.text) && !/[.,;…—-]$/.test(l.text) && !CUE.test(l.text)
+  const titled = (l: TextLine) => ((l.bold && rareBold) || (l.centred && rareCentre) || headed(l)) && (l.gap || paras) && !l.italic && l.text.length < 60 && !isBracketed(l.text) && !/[.,;…—-]$/.test(l.text) && !CUE.test(l.text)
   const spaced = body.filter(i => lines[i].gap).length > body.length * 0.7
+  /** Every paragraph has white space above it, so it says nothing. */
+  const airy = style === 'above' && body.filter(i => lines[i + 1]?.gap).length > body.length / 2
   let para: Para | undefined, heard = false
   const flush = () => {
     if (!para) return
@@ -1086,7 +1096,9 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     para = undefined
     const bracketed = isBracketed(p.text)
     // Nothing said yet but "(fondly)": what follows is still the first thing said, however it reads.
-    const begun = heard && !lastLine()?.segs.every(s => s.k === 'dir' && /[\p{L}\d]/u.test(s.t))
+    // Unless the aside was the whole turn, "MO: (He shrugs.)", and what follows stands apart from it or names somebody the way directions do.
+    const only = lastLine()?.segs, quiet = !!only?.every(s => s.k === 'dir' && /[\p{L}\d]/u.test(s.t))
+    const begun = heard && (!quiet || (p.gap && !airy) || (style === 'beside' && standsAlone(only!.at(-1)!.t, [])) || (p.text !== p.text.toUpperCase() && capsNames.some(n => new RegExp(`(?:^|[^\\p{L}])${n.replace(/[^\p{L}\d ]/gu, '.')}(?![\\p{L}])`, 'u').test(p.text))))
     if (CUE.test(p.text)) return direct(p.text, p.page)
     const outside = p.text.replace(/[([][^)\]]*[)\]]/g, ' ').trim(), judged = /\p{L}/u.test(outside) ? outside : p.text
     const styled = p.style && /direction|action|stage|slug|scene/i.test(p.style) ? true : p.style && /dialog|speech|lyric|parenthetical/i.test(p.style) ? false : undefined
@@ -1125,7 +1137,7 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
       speaking = undefined
       continue
     }
-    if (!head && !reply && speaking && !(para && unclosed(para.text)) && titled(l) && opensNext(i)) {
+    if (!head && !reply && speaking && !(para && unclosed(para.text)) && titled(l) && ((headed(l) && !isEnding(l.text) && !isBreak(l.text)) || opensNext(i))) {
       flush()
       items.push({ kind: hasScenes || looksLikeDirection(l.text, namesUp) ? 'dir' : 'scene', text: l.text, page: l.page })
       speaking = undefined
@@ -1155,12 +1167,14 @@ function readBody(lines: TextLine[], layout: Layout, span: { from: number; to: n
     const indent: Para['indent'] = speechAt(d) ? 'speech' : hangs && Math.abs(d) <= tol ? 'none' : 'other'
     const turn = para && l.page !== lines[i - 1]?.page
     const open: boolean = !!para && unclosed(para.text)
-    const breaks = !para || CUE.test(l.text) || (!wrapped && !open) || (!open && (
+    // "FX: A DOOR SLAMS UPSTAIRS AND SOMEBODY RUNS / DOWN TO THE HALL.": the cue's own second line.
+    const cueOn = wrapped && !!para && CUE.test(para.text) && !l.gap && lines[i - 1].right !== undefined && !CUE.test(l.text) && !/^[([]/.test(l.text) && !roomFor(lines[i - 1], l)
+    const breaks = !cueOn && (!para || CUE.test(l.text) || (!wrapped && !open) || (!open && (
       (indent !== para.indent && (indents || hangs) && !(l.italic && para.italic && !l.gap) && !(turn && indent !== 'other' && para.indent !== 'other')) || (italics && !!l.italic !== para.italic && para.indent !== 'speech' ) || (italics && !!l.italic !== para.italic && (l.gap || stopsShort(lines[i - 1], l)))
       || (italics && !!l.italic !== para.italic && (/[.!?…—–)”"’'-]$/.test(para.text) || roomFor(lines[i - 1], l)) && /^\W*\p{Lu}/u.test(l.text))
       || (/^[([]/.test(l.text) && (/[.!?…)\]”"]$/.test(para!.text) || (roomFor(lines[i - 1], l) && standsAlone(l.text, [])))) || isBracketed(para!.text)
       || (!sureIndents && !l.gap && stopsShort(lines[i - 1], l) && looksLikeDirection(l.text, [...capsNames, ...letterNames]))
-      || (l.gap && !(turn && !/[.!?:…—”"')\]]$/.test(para.text)))))
+      || (l.gap && !(turn && !/[.!?:…—”"')\]]$/.test(para!.text))))))
     // An aside on its own line inside a speech, as screenplays print it.
     if (breaks) {
       flush()
@@ -1278,6 +1292,7 @@ function vocabulary(lines: TextLine[]): Vocabulary {
 function joinPrint(a: string, b: string, v: Vocabulary, verse: boolean): string {
   const m = /([\p{L}'’-]+)([-\u00ad\u00ac])$/u.exec(a), n = /^[\p{Ll}'’]+/u.exec(b)
   if (m && n) {
+    if (/^(?:twen|thir|for|fif|six|seven|eigh|nine)ty$/i.test(m[1]) && /^(?:one|two|three|four|five|six|seven|eight|nine)(?!\p{L})/u.test(n[0])) return a + b
     const parted = `${m[1]}-${n[0]}`.toLowerCase(), joined = (m[1] + n[0]).toLowerCase()
     const keep = m[2] === '-' && !v.whole.has(joined) && (v.hyphened.has(parted) || (v.whole.has(m[1].toLowerCase()) && v.whole.has(n[0]) && m[1].length > 2 && n[0].length > 2))
     return a.slice(0, -1) + (keep ? '-' : '') + b
